@@ -157,8 +157,8 @@ class DomainTest {
         var time = 1000L
         val queue = GiftSoundQueue(capacity = 3, cooldownMs = 500, now = { time })
         assertTrue(queue.enqueue(GiftSoundId.ROSE))
-        assertFalse(queue.enqueue(GiftSoundId.ROSE))
         assertEquals(GiftSoundId.ROSE, queue.dequeue())
+        assertFalse(queue.enqueue(GiftSoundId.ROSE))
         time += 500
         assertTrue(queue.enqueue(GiftSoundId.ROSE))
         assertTrue(queue.enqueue(GiftSoundId.HEART))
