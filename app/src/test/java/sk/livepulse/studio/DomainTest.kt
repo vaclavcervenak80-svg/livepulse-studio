@@ -1,0 +1,65 @@
+package sk.livepulse.studio
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class DomainTest {
+    private val settings = TtsSettings(giftThreshold = 100)
+
+    @Test fun stripsEmojiAndParentheticalText() {
+        val event = PulseEvent(1, EventType.COMMENT, "Miro", "Ahoj 😀 (tajná poznámka) svet")
+        val spoken = TtsPolicy.prepare(event, settings)!!
+        assertEquals("Miro: Ahoj svet", spoken)
+        assertFalse(spoken.contains("😀"))
+        assertFalse(spoken.contains("tajná"))
+    }
+
+    @Test fun filtersRepeatedAndSpamText() {
+        val repeated = PulseEvent(2, EventType.COMMENT, "Miro", "Ahoj všetci")
+        assertNull(TtsPolicy.prepare(repeated, settings, "Miro: Ahoj všetci"))
+        assertNull(TtsPolicy.prepare(repeated.copy(text = "spam spam spam spam"), settings))
+        assertEquals("Oznámenie", TtsPolicy.cleanForSpeech("🎉 Oznámenie (nečítať)"))
+    }
+
+    @Test fun neverReadsLikesAndFiltersSmallGifts() {
+        assertNull(TtsPolicy.prepare(PulseEvent(3, EventType.LIKE, "Miro"), settings))
+        assertNull(TtsPolicy.prepare(PulseEvent(4, EventType.GIFT, "Miro", amount = 99), settings))
+    }
+
+    @Test fun readsBigGiftsAtInclusiveThreshold() {
+        assertNotNull(TtsPolicy.prepare(PulseEvent(5, EventType.GIFT, "Miro", amount = 100), settings))
+    }
+
+    @Test fun scoresEventsAndAdvancesGoals() {
+        assertEquals(10, Scoring.points(PulseEvent(6, EventType.FOLLOW, "Miro")))
+        assertEquals(2, Scoring.points(PulseEvent(9, EventType.COMMENT, "Miro")))
+        assertEquals(5, Scoring.points(PulseEvent(10, EventType.SHARE, "Miro")))
+        assertEquals(25, Scoring.points(PulseEvent(11, EventType.GIFT, "Miro", amount = 25)))
+        assertEquals(0, Scoring.points(PulseEvent(12, EventType.LIKE, "Miro")))
+        val goal = StudioGoal(1, "Komunita", GoalType.FOLLOW, 1)
+        val complete = GoalProgress.apply(goal, PulseEvent(7, EventType.FOLLOW, "Miro"))
+        assertEquals(1, complete.progress)
+        assertTrue(complete.completed)
+        assertEquals(complete, GoalProgress.apply(complete, PulseEvent(8, EventType.FOLLOW, "Eva")))
+    }
+
+    @Test fun giftGoalCountsGiftsAndClampsAtTarget() {
+        val goal = StudioGoal(2, "Darčeky", GoalType.GIFTS, 2)
+        val first = GoalProgress.apply(goal, PulseEvent(13, EventType.GIFT, "Miro", amount = 500))
+        assertEquals(1, first.progress)
+        val complete = GoalProgress.apply(first, PulseEvent(14, EventType.GIFT, "Eva", amount = 1))
+        assertEquals(2, complete.progress)
+        assertTrue(complete.completed)
+    }
+
+    @Test fun rulesMatchEventTypeAndConditions() {
+        val keywordRule = StudioRule(3, "Pozdrav", EventType.COMMENT, RuleCondition.KEYWORD,
+            "ahoj", RuleAction.NOTICE)
+        assertTrue(keywordRule.matches(PulseEvent(15, EventType.COMMENT, "Miro", "Ahoj všetci")))
+        assertFalse(keywordRule.matches(PulseEvent(16, EventType.FOLLOW, "Miro", "Ahoj")))
+        val giftRule = StudioRule(4, "Veľký dar", EventType.GIFT, RuleCondition.MINIMUM,
+            "100", RuleAction.SOUND)
+        assertFalse(giftRule.matches(PulseEvent(17, EventType.GIFT, "Miro", amount = 99)))
+        assertTrue(giftRule.matches(PulseEvent(18, EventType.GIFT, "Miro", amount = 100)))
+    }
+}

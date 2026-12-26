@@ -1,0 +1,120 @@
+package sk.livepulse.studio
+
+import android.content.Context
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.util.Locale
+
+class NativeSpeech(
+    context: Context,
+    private val onFinished: (String) -> Unit,
+    private val onFailure: (String) -> Unit
+) : TextToSpeech.OnInitListener {
+    private val tts = TextToSpeech(context, this)
+    private val queue = ArrayDeque<String>()
+    private var ready = false
+    private var paused = false
+    private var current: String? = null
+    private var speed = 1f
+    private var pitch = 1f
+
+    override fun onInit(status: Int) {
+        if (status != TextToSpeech.SUCCESS) {
+            onFailure("Systémové čítanie textu sa nepodarilo spustiť.")
+            return
+        }
+        val languageResult = tts.setLanguage(Locale.forLanguageTag("sk-SK"))
+        if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
+            languageResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+            onFailure("Slovenský hlas nie je dostupný. Skontroluj hlasové dáta v Androide.")
+            return
+        }
+        ready = true
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) = Unit
+            override fun onError(utteranceId: String?) {
+                val failed = synchronized(this@NativeSpeech) { current.also { current = null } }
+                if (failed != null) onFailure("Text sa nepodarilo prečítať.")
+                speakNext()
+            }
+            override fun onDone(utteranceId: String?) {
+                val spoken = synchronized(this@NativeSpeech) { current.also { current = null } }
+                if (spoken != null) onFinished(spoken)
+                speakNext()
+            }
+        })
+        speakNext()
+    }
+
+    @Synchronized fun enqueue(text: String) {
+        queue.addLast(text)
+        speakNext()
+    }
+
+    @Synchronized fun configure(settings: TtsSettings) {
+        speed = settings.speed
+        pitch = settings.pitch
+    }
+
+    @Synchronized fun pause() {
+        if (!paused) {
+            paused = true
+            current?.let(queue::addFirst)
+            current = null
+            tts.stop()
+        }
+    }
+
+    @Synchronized fun resume() {
+        paused = false
+        speakNext()
+    }
+
+    @Synchronized fun stop() {
+        tts.stop()
+        queue.clear()
+        current = null
+        paused = false
+    }
+
+    @Synchronized fun isPaused() = paused
+    @Synchronized fun queueDescription() =
+        "${queue.size + if (current == null) 0 else 1} položiek vo fronte${if (paused) " · pozastavená" else ""}"
+
+    @Synchronized private fun speakNext() {
+        if (!ready || paused || current != null || queue.isEmpty()) return
+        val text = queue.removeFirst()
+        current = text
+        tts.setSpeechRate(speed)
+        tts.setPitch(pitch)
+        val result = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pulse-${System.nanoTime()}")
+        if (result == TextToSpeech.ERROR) {
+            current = null
+            onFailure("Text sa nepodarilo zaradiť do hlasovej fronty.")
+            speakNext()
+        }
+    }
+
+    fun close() {
+        stop()
+        tts.shutdown()
+    }
+}
+
+class PulseSounds {
+    private val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 70)
+    fun play(type: EventType, volume: Int = 70) {
+        tone.setVolume(volume.coerceIn(0, 100))
+        val sound = when (type) {
+            EventType.FOLLOW -> ToneGenerator.TONE_PROP_ACK
+            EventType.GIFT -> ToneGenerator.TONE_PROP_BEEP2
+            EventType.SHARE -> ToneGenerator.TONE_PROP_PROMPT
+            EventType.COMMENT -> ToneGenerator.TONE_PROP_BEEP
+            EventType.LIKE -> ToneGenerator.TONE_PROP_NACK
+        }
+        tone.startTone(sound, 180)
+    }
+    fun close() = tone.release()
+}
