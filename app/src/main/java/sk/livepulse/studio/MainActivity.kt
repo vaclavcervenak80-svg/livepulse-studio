@@ -327,7 +327,7 @@ class MainActivity : Activity() {
             label("Spolu: ${data.scores.values.sum()} bodov")
             label("Komentár +2 · sledovanie +10 · zdieľanie +5 · darček podľa hodnoty · lajky +0")
             actionButton("Resetovať rebríček") {
-                AlertDialog.Builder(this).setTitle("Resetovať body?")
+                AlertDialog.Builder(this@MainActivity).setTitle("Resetovať body?")
                     .setMessage("Uložené udalosti zostanú zachované.")
                     .setNegativeButton("Zrušiť", null).setPositiveButton("Resetovať") { _, _ ->
                         data.scores.clear(); persist(); render(); announce("Body boli vynulované")
@@ -403,8 +403,8 @@ class MainActivity : Activity() {
             label("Rozhranie je dostupné v slovenčine.")
             label("Režim čítania")
             val modes = listOf("Prirodzený", "Stručný", "Pomaly")
-            val spinner = Spinner(this)
-            spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, modes)
+            val spinner = Spinner(this@MainActivity)
+            spinner.adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, modes)
             spinner.setSelection(modes.indexOf(data.readMode).coerceAtLeast(0))
             spinner.contentDescription = "Režim čítania"
             spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
@@ -432,7 +432,7 @@ class MainActivity : Activity() {
             label("Obnoviť aplikáciu")
             label("Vymaže udalosti, nastavenia, pravidlá, body aj ciele v tomto zariadení.")
             actionButton("Resetovať všetky dáta") {
-                AlertDialog.Builder(this).setTitle("Resetovať všetky dáta?")
+                AlertDialog.Builder(this@MainActivity).setTitle("Resetovať všetky dáta?")
                     .setMessage("Táto akcia sa nedá vrátiť späť.")
                     .setNegativeButton("Zrušiť", null).setPositiveButton("Resetovať") { _, _ ->
                         setSimulator(false); stopSpeech(); store.reset()

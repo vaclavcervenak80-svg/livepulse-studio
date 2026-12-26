@@ -104,9 +104,16 @@ class NativeSpeech(
 }
 
 class PulseSounds {
-    private val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 70)
+    private var tone: ToneGenerator? = null
+    private var toneVolume = -1
+
     fun play(type: EventType, volume: Int = 70) {
-        tone.setVolume(volume.coerceIn(0, 100))
+        val safeVolume = volume.coerceIn(0, 100)
+        if (tone == null || toneVolume != safeVolume) {
+            tone?.release()
+            tone = ToneGenerator(AudioManager.STREAM_MUSIC, safeVolume)
+            toneVolume = safeVolume
+        }
         val sound = when (type) {
             EventType.FOLLOW -> ToneGenerator.TONE_PROP_ACK
             EventType.GIFT -> ToneGenerator.TONE_PROP_BEEP2
@@ -114,7 +121,10 @@ class PulseSounds {
             EventType.COMMENT -> ToneGenerator.TONE_PROP_BEEP
             EventType.LIKE -> ToneGenerator.TONE_PROP_NACK
         }
-        tone.startTone(sound, 180)
+        tone?.startTone(sound, 180)
     }
-    fun close() = tone.release()
+    fun close() {
+        tone?.release()
+        tone = null
+    }
 }
