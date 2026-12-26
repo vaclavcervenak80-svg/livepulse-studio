@@ -228,8 +228,9 @@ object ReconnectPolicy {
         val jitter = kotlin.math.abs(random % 500)
         return (base + jitter).toLong()
     }
+}
 
-    enum class GiftSoundId(val label: String) {
+enum class GiftSoundId(val label: String) {
         ROSE("Ruža"),
         CHIME("Zvonkohra"),
         HEART("Srdce"),
@@ -244,14 +245,14 @@ object ReconnectPolicy {
         TRIUMPH("Víťazstvo")
     }
 
-    data class GiftSoundSetting(
+data class GiftSoundSetting(
         val giftId: String,
         val giftName: String,
         val enabled: Boolean,
         val soundId: GiftSoundId
     )
 
-    object GiftSoundCatalog {
+object GiftSoundCatalog {
         val defaults = listOf(
             GiftSoundSetting("rose", "Rose", true, GiftSoundId.ROSE),
             GiftSoundSetting("gg", "GG", true, GiftSoundId.CHIME),
@@ -268,7 +269,7 @@ object ReconnectPolicy {
         )
     }
 
-    object GiftSoundPolicy {
+object GiftSoundPolicy {
         fun find(settings: List<GiftSoundSetting>, giftId: String, giftName: String): GiftSoundSetting? {
             val normalizedId = giftId.trim().lowercase(Locale.ROOT)
             val normalizedName = giftName.trim().lowercase(Locale.ROOT)
@@ -286,7 +287,7 @@ object ReconnectPolicy {
                 settings.filter { it.enabled }.size
     }
 
-    class GiftMessageDeduplicator(private val capacity: Int = 3000) {
+class GiftMessageDeduplicator(private val capacity: Int = 3000) {
         private val seen = ArrayDeque<String>()
         private val set = LinkedHashSet<String>()
 
@@ -304,7 +305,7 @@ object ReconnectPolicy {
         }
     }
 
-    class GiftSoundQueue(
+class GiftSoundQueue(
         private val capacity: Int = 24,
         private val cooldownMs: Long = 500,
         private val now: () -> Long = System::currentTimeMillis
@@ -335,7 +336,6 @@ object ReconnectPolicy {
         @Synchronized
         fun clear() = queue.clear()
     }
-}
 
 object Scoring {
     fun points(event: PulseEvent): Int = when (event.type) {
