@@ -111,4 +111,59 @@ class DomainTest {
         assertTrue(LiveErrorCode.NETWORK.label.contains("siete"))
         assertTrue(LiveErrorCode.PRIVATE.label.contains("súkromný"))
     }
+
+    @Test fun approvedGiftSoundsAreUniqueAndDefaultListIsStable() {
+        assertTrue(GiftSoundPolicy.uniqueSoundAssignment(GiftSoundCatalog.defaults))
+        val rose = GiftSoundCatalog.defaults.first { it.giftId == "rose" }
+        assertEquals(GiftSoundId.ROSE, rose.soundId)
+        assertEquals(GiftSoundId.ROSE, GiftSoundCatalog.defaults.first { it.giftId == "rose" }.soundId)
+    }
+
+    @Test fun parsesLiveGiftIdentityNameCountAndCombo() {
+        val event = LiveEventParser.parse(
+            """{"type":"gift","messageId":"gift-9","uniqueId":"peter_sk","nickname":"Peter","giftId":"lion","giftName":"Lion","diamondCount":2999,"comboCount":3}"""
+        )!!
+        assertEquals("@peter_sk", event.user)
+        assertEquals("Peter", event.displayName)
+        assertEquals("lion", event.giftId)
+        assertEquals("Lion", event.giftName)
+        assertEquals(3, event.comboCount)
+        assertEquals(2999, event.amount)
+    }
+
+    @Test fun giftPolicyHonorsEnableDisableAndFallback() {
+        val settings = mutableListOf(
+            GiftSoundSetting("rose", "Rose", true, GiftSoundId.ROSE),
+            GiftSoundSetting("lion", "Lion", false, GiftSoundId.FANFARE)
+        )
+        assertEquals(GiftSoundId.ROSE, GiftSoundPolicy.resolve(settings, "rose", "Rose"))
+        assertNull(GiftSoundPolicy.resolve(settings, "lion", "Lion"))
+        assertNull(GiftSoundPolicy.resolve(settings, "unknown", "Unknown"))
+        val fallback = GiftSoundPolicy.resolve(settings, "unknown", "Unknown") ?: GiftSoundId.GLASS
+        assertEquals(GiftSoundId.GLASS, fallback)
+    }
+
+    @Test fun giftMessageDeduplicatorHandlesMessageIdAndCombo() {
+        val deduper = GiftMessageDeduplicator()
+        val first = PulseEvent(1, EventType.GIFT, "@jana", amount = 100,
+            messageId = "gift-1", giftId = "rose", giftName = "Rose", comboCount = 1)
+        val repeat = first.copy(comboCount = 2)
+        assertTrue(deduper.accept(first))
+        assertTrue(deduper.accept(repeat))
+        assertFalse(deduper.accept(repeat.copy()))
+    }
+
+    @Test fun giftQueueCooldownAndCapacityRemainStable() {
+        var time = 1000L
+        val queue = GiftSoundQueue(capacity = 3, cooldownMs = 500, now = { time })
+        assertTrue(queue.enqueue(GiftSoundId.ROSE))
+        assertFalse(queue.enqueue(GiftSoundId.ROSE))
+        assertEquals(GiftSoundId.ROSE, queue.dequeue())
+        time += 500
+        assertTrue(queue.enqueue(GiftSoundId.ROSE))
+        assertTrue(queue.enqueue(GiftSoundId.HEART))
+        assertTrue(queue.enqueue(GiftSoundId.FANFARE))
+        assertTrue(queue.enqueue(GiftSoundId.STAR))
+        assertEquals(3, queue.size())
+    }
 }

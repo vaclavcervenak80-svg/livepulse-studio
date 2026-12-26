@@ -47,6 +47,23 @@ Konektor je nutné otestovať na fyzickom Android zariadení s LIVE streamom.
   backoffom a jitterom, obnova po zmene sieti a po reštarte.
 - Pravidlá a akcie, TTS, zvuky, body, ciele a lokálna perzistencia.
 
+## Zvuky darčekov
+
+- Prednastavený schválený zoznam obsahuje bežné darčeky ako Rose, GG,
+  Finger Heart, Doughnut, Perfume, Funny Cat, Galaxy, Lion, Drama Queen,
+  I'm Very Rich, Fireworks a Diamond.
+- Každému povolenému darčeku je priradený stabilný originálny tón generovaný
+  programovo pomocou Android `ToneGenerator`; TikFinity ani cudzie zvukové assety
+  sa nepoužívajú.
+- V **Nastaveniach → Zvuky** sa dá každý darček povoliť alebo zakázať,
+  zmeniť mu priradený tón, prehrať náhľad, nastaviť hlasitosť a cooldown.
+- Neznámy alebo zakázaný darček zostane bez zvuku. Voliteľný jemný fallback tón
+  sa dá zapnúť zvlášť.
+- Skutočné gift udalosti zobrazia darček, skutočné `@username`, zobrazované meno,
+  počet/combo a hodnotu. Opakované a combo udalosti sa deduplikujú.
+- Fronta darčekových zvukov je ohraničená na 24 položiek a prehrávanie sa
+  serializuje na jeden súčasný tón, aby vznikla stabilná pamäťová a zvuková záťaž.
+
 ## Verzia a artefakt
 
 - `applicationId`: `sk.livepulse.studio`

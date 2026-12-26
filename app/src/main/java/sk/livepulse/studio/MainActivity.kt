@@ -23,6 +23,8 @@ class MainActivity : Activity() {
     private lateinit var data: StudioData
     private lateinit var speech: NativeSpeech
     private lateinit var sounds: PulseSounds
+    private lateinit var giftSounds: GiftSoundPlayer
+    private val giftDeduplicator = GiftMessageDeduplicator()
     private lateinit var eventSource: EventSource
     private lateinit var pageBody: LinearLayout
     private lateinit var currentContainer: LinearLayout
@@ -67,6 +69,8 @@ class MainActivity : Activity() {
         }, { message -> handler.post { announce(message) } })
         speech.configure(data.settings)
         sounds = PulseSounds()
+        giftSounds = GiftSoundPlayer(sounds)
+        giftSounds.configure(data.giftSoundVolume, data.giftCooldownSeconds)
         buildShell()
         render()
         if (data.liveEnabled && data.liveUsername.isNotBlank() && data.liveConfig.connectorUrl.isNotBlank()) {
@@ -337,13 +341,19 @@ class MainActivity : Activity() {
                     "${event.displayName} · ${event.user}" else event.user
                 label("${event.type.label} · $identity · ${event.source}")
                 if (event.text.isNotBlank()) label(event.text)
-                if (event.type == EventType.GIFT) label("Hodnota: ${event.amount}")
+                if (event.type == EventType.GIFT) {
+                    val giftName = event.giftName.ifBlank { "Darček" }
+                    label("$giftName · počet ${event.comboCount.coerceAtLeast(1)} · hodnota ${event.amount}")
+                }
                 label("${formatTime(event.time)} · ${if (event.read) "prečítané" else "neprečítané"}")
                 row {
                     actionButton("Detail") {
+                        val giftDetail = if (event.type == EventType.GIFT)
+                            "\nDarček: ${event.giftName.ifBlank { "Neznámy" }}\nPočet: ${event.comboCount}\nHodnota: ${event.amount}"
+                        else ""
                         AlertDialog.Builder(this@MainActivity)
                             .setTitle("Detail udalosti")
-                            .setMessage("${event.type.label}\nPoužívateľ: ${event.user}\n${event.text}\nČas: ${formatTime(event.time)}")
+                            .setMessage("${event.type.label}\nPoužívateľ: ${event.user}\n${event.text}\nČas: ${formatTime(event.time)}$giftDetail")
                             .setPositiveButton("Zavrieť", null).show()
                     }
                     actionButton("Prečítať") { speakEvent(event) }
@@ -451,6 +461,70 @@ class MainActivity : Activity() {
             seekBar(soundVolume, 100, "Hlasitosť tónu") { soundVolume = it; data.soundVolume = it; persist() }
             actionButton("Otestovať tón") { sounds.play(EventType.GIFT, data.soundVolume) }
         }
+        heading("Zvuky darčekov")
+        label("Každý povolený darček má stabilne priradený originálny, programovo generovaný tón.")
+        card {
+            settingToggle("Zvuky darčekov zapnuté", data.soundsEnabled) {
+                data.soundsEnabled = it
+                persist()
+            }
+            label("Hlasitosť darčekov: ${data.giftSoundVolume} %")
+            seekBar(data.giftSoundVolume, 100, "Hlasitosť darčekov") {
+                data.giftSoundVolume = it
+                giftSounds.configure(it, data.giftCooldownSeconds)
+                persist()
+            }
+            label("Cooldown: ${data.giftCooldownSeconds} s")
+            seekBar(data.giftCooldownSeconds, 10, "Cooldown darčekových zvukov") {
+                data.giftCooldownSeconds = it
+                giftSounds.configure(data.giftSoundVolume, it)
+                persist()
+            }
+            settingToggle("Jemný fallback tón pre neznámy alebo zakázaný darček", data.giftFallbackEnabled) {
+                data.giftFallbackEnabled = it
+                persist()
+            }
+            label("Limit súčasného prehrávania: 1; fronta je ohraničená na 24 položiek.")
+        }
+        data.giftSounds.forEachIndexed { index, gift ->
+            card(gift.giftName, if (gift.enabled) "Povolené · ${gift.soundId.label}" else "Zakázané") {
+                settingToggle("Povoliť darček", gift.enabled) { enabled ->
+                    data.giftSounds[index] = gift.copy(enabled = enabled)
+                    persist()
+                    render()
+                }
+                val spinner = Spinner(this@MainActivity).apply {
+                    adapter = ArrayAdapter(
+                        this@MainActivity,
+                        android.R.layout.simple_spinner_dropdown_item,
+                        GiftSoundId.entries.map { it.label }
+                    )
+                    setSelection(gift.soundId.ordinal)
+                    contentDescription = "Zvuk pre darček ${gift.giftName}"
+                    onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                        override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+                        override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                            val selected = GiftSoundId.entries[position]
+                            if (selected != gift.soundId) {
+                                data.giftSounds[index] = gift.copy(soundId = selected)
+                                persist()
+                            }
+                        }
+                    }
+                }
+                currentContainer.addView(spinner)
+                actionButton("Prehrať náhľad") {
+                    sounds.playGift(gift.soundId, data.giftSoundVolume)
+                }
+            }
+        }
+        actionButton("Obnoviť predvolený schválený zoznam") {
+            data.giftSounds.clear()
+            data.giftSounds.addAll(GiftSoundCatalog.defaults)
+            persist()
+            render()
+            announce("Predvolený zoznam darčekov bol obnovený")
+        }
     }
 
     private fun scoresPage() {
@@ -523,8 +597,8 @@ class MainActivity : Activity() {
             addEvent(PulseEvent(nextId(), EventType.COMMENT, "Spamový účet", "spam spam spam spam"))
         }
         row {
-            actionButton("Test malého darčeka") { addEvent(PulseEvent(nextId(), EventType.GIFT, "Testovací divák", amount = (data.settings.giftThreshold - 1).coerceAtLeast(1))) }
-            actionButton("Test veľkého darčeka") { addEvent(PulseEvent(nextId(), EventType.GIFT, "Testovací divák", amount = data.settings.giftThreshold)) }
+            actionButton("Test malého darčeka") { addEvent(PulseEvent(nextId(), EventType.GIFT, "Testovací divák", amount = (data.settings.giftThreshold - 1).coerceAtLeast(1), messageId = "test-small-${nextId()}", source = "TESTOVACÍ SIMULÁTOR", giftId = "rose", giftName = "Rose", comboCount = 1)) }
+            actionButton("Test veľkého darčeka") { addEvent(PulseEvent(nextId(), EventType.GIFT, "Testovací divák", amount = data.settings.giftThreshold, messageId = "test-big-${nextId()}", source = "TESTOVACÍ SIMULÁTOR", giftId = "lion", giftName = "Lion", comboCount = 3)) }
         }
     }
 
@@ -612,6 +686,14 @@ class MainActivity : Activity() {
     private fun addEvent(event: PulseEvent) {
         data.events.add(0, event)
         if (data.events.size > 300) data.events.removeAt(data.events.lastIndex)
+        if (event.type == EventType.GIFT && giftDeduplicator.accept(event)) {
+            val giftSound = GiftSoundPolicy.resolve(data.giftSounds, event.giftId, event.giftName)
+            if (giftSound != null) {
+                giftSounds.enqueue(giftSound)
+            } else if (data.giftFallbackEnabled) {
+                giftSounds.enqueue(GiftSoundId.GLASS)
+            }
+        }
         val points = Scoring.points(event)
         if (points > 0) data.scores[event.user] = (data.scores[event.user] ?: 0) + points
         val completed = mutableListOf<String>()
@@ -642,7 +724,10 @@ class MainActivity : Activity() {
                 RuleAction.NOTICE -> announce("Pravidlo ${rule.name}: ${event.type.label} od ${event.user}")
             }
         }
-        if (data.soundsEnabled && data.soundMask and (1 shl event.type.ordinal) != 0) sounds.play(event.type, data.soundVolume)
+        if (event.type != EventType.GIFT &&
+            data.soundsEnabled && data.soundMask and (1 shl event.type.ordinal) != 0) {
+            sounds.play(event.type, data.soundVolume)
+        }
         completed.forEach { name ->
             announce("Cieľ splnený: $name")
             if (data.ttsEnabled) TtsPolicy.cleanForSpeech("Cieľ splnený: $name")?.let(speech::enqueue)
@@ -689,7 +774,14 @@ class MainActivity : Activity() {
         return when (type) {
             EventType.COMMENT -> PulseEvent(nextId(), type, user, sampleComments.random())
             EventType.FOLLOW, EventType.SHARE, EventType.LIKE -> PulseEvent(nextId(), type, user)
-            EventType.GIFT -> PulseEvent(nextId(), type, user, amount = Random.nextInt(10, 301))
+            EventType.GIFT -> {
+                val gift = GiftSoundCatalog.defaults.random()
+                PulseEvent(nextId(), type, user, amount = Random.nextInt(10, 301),
+                    messageId = "sim-gift-${nextId()}",
+                    source = "TESTOVACÍ SIMULÁTOR",
+                    giftId = gift.giftId, giftName = gift.giftName,
+                    comboCount = Random.nextInt(1, 5))
+            }
         }
     }
 
@@ -921,6 +1013,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         liveConnection.stop()
         eventSource.stop()
+        giftSounds.clear()
         data.simulatorRunning = false
         persist()
         speech.close()

@@ -123,8 +123,77 @@ class PulseSounds {
         }
         tone?.startTone(sound, 180)
     }
+
+    fun playGift(soundId: GiftSoundId, volume: Int = 70) {
+        val safeVolume = volume.coerceIn(0, 100)
+        if (tone == null || toneVolume != safeVolume) {
+            tone?.release()
+            tone = ToneGenerator(AudioManager.STREAM_MUSIC, safeVolume)
+            toneVolume = safeVolume
+        }
+        val toneType = when (soundId) {
+            GiftSoundId.ROSE -> ToneGenerator.TONE_DTMF_1
+            GiftSoundId.CHIME -> ToneGenerator.TONE_DTMF_2
+            GiftSoundId.HEART -> ToneGenerator.TONE_DTMF_3
+            GiftSoundId.SPARK -> ToneGenerator.TONE_DTMF_4
+            GiftSoundId.BELL -> ToneGenerator.TONE_DTMF_5
+            GiftSoundId.ARCADE -> ToneGenerator.TONE_DTMF_6
+            GiftSoundId.FANFARE -> ToneGenerator.TONE_DTMF_7
+            GiftSoundId.ORBIT -> ToneGenerator.TONE_DTMF_8
+            GiftSoundId.STAR -> ToneGenerator.TONE_DTMF_9
+            GiftSoundId.CASCADE -> ToneGenerator.TONE_DTMF_A
+            GiftSoundId.GLASS -> ToneGenerator.TONE_DTMF_B
+            GiftSoundId.TRIUMPH -> ToneGenerator.TONE_DTMF_C
+        }
+        tone?.startTone(toneType, 260)
+    }
     fun close() {
         tone?.release()
         tone = null
+    }
+}
+
+class GiftSoundPlayer(private val sounds: PulseSounds) {
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val queue = ArrayDeque<GiftSoundId>()
+    private var playing = false
+    private var volume = 70
+    private var cooldownMs = 500L
+    private var lastPlayed = mutableMapOf<GiftSoundId, Long>()
+
+    fun configure(volume: Int, cooldownSeconds: Int) {
+        this.volume = volume.coerceIn(0, 100)
+        this.cooldownMs = cooldownSeconds.coerceIn(0, 10) * 1000L
+    }
+
+    @Synchronized
+    fun enqueue(soundId: GiftSoundId) {
+        val now = System.currentTimeMillis()
+        val previous = lastPlayed[soundId]
+        if (previous != null && now - previous < cooldownMs) return
+        if (queue.size >= 24) queue.removeFirst()
+        queue.addLast(soundId)
+        drain()
+    }
+
+    @Synchronized
+    fun clear() {
+        queue.clear()
+        handler.removeCallbacksAndMessages(null)
+        playing = false
+    }
+
+    private fun drain() {
+        if (playing || queue.isEmpty()) return
+        playing = true
+        val sound = queue.removeFirst()
+        lastPlayed[sound] = System.currentTimeMillis()
+        sounds.playGift(sound, volume)
+        handler.postDelayed({
+            synchronized(this) {
+                playing = false
+                drain()
+            }
+        }, 280)
     }
 }

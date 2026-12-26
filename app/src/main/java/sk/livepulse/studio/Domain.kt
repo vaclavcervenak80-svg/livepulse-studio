@@ -19,7 +19,10 @@ data class PulseEvent(
     val displayName: String = "",
     val avatarUrl: String = "",
     val source: String = "SIMULATOR",
-    val uniqueId: String = ""
+    val uniqueId: String = "",
+    val giftId: String = "",
+    val giftName: String = "",
+    val comboCount: Int = 1
 )
 
 interface EventSource {
@@ -145,12 +148,20 @@ object LiveEventParser {
         val amount = root.optInt("amount",
             root.optInt("diamondCount",
                 root.optInt("giftCount", 0)))
+        val giftId = root.optString("giftId",
+            root.optString("gift_id",
+                root.optString("giftName", ""))).trim()
+        val giftName = root.optString("giftName",
+            root.optString("gift_name",
+                root.optString("name", ""))).trim()
+        val comboCount = root.optInt("comboCount",
+            root.optInt("repeatCount", 1)).coerceAtLeast(1)
         if (uniqueId.isBlank() && displayName.isBlank()) return null
         val stableId = messageId.ifBlank { "live:${fallbackTime}:${uniqueId}:${text.hashCode()}" }
         val numericId = stableId.hashCode().toLong() and Long.MAX_VALUE
         return PulseEvent(numericId, type, if (uniqueId.isNotBlank()) "@$uniqueId" else displayName,
             text, amount, root.optLong("time", fallbackTime), false, stableId,
-            displayName, avatarUrl, "LIVE", uniqueId)
+            displayName, avatarUrl, "LIVE", uniqueId, giftId, giftName, comboCount)
     }
 
     fun parseError(raw: String): LiveErrorCode? {
@@ -216,6 +227,113 @@ object ReconnectPolicy {
         val base = (1000.0 * Math.pow(2.0, exponent)).coerceAtMost(60_000.0)
         val jitter = kotlin.math.abs(random % 500)
         return (base + jitter).toLong()
+    }
+
+    enum class GiftSoundId(val label: String) {
+        ROSE("Ruža"),
+        CHIME("Zvonkohra"),
+        HEART("Srdce"),
+        SPARK("Jiskra"),
+        BELL("Zvonček"),
+        ARCADE("Arkáda"),
+        FANFARE("Fanfa"),
+        ORBIT("Obežná dráha"),
+        STAR("Hviezda"),
+        CASCADE("Kaskáda"),
+        GLASS("Sklo"),
+        TRIUMPH("Víťazstvo")
+    }
+
+    data class GiftSoundSetting(
+        val giftId: String,
+        val giftName: String,
+        val enabled: Boolean,
+        val soundId: GiftSoundId
+    )
+
+    object GiftSoundCatalog {
+        val defaults = listOf(
+            GiftSoundSetting("rose", "Rose", true, GiftSoundId.ROSE),
+            GiftSoundSetting("gg", "GG", true, GiftSoundId.CHIME),
+            GiftSoundSetting("finger-heart", "Finger Heart", true, GiftSoundId.HEART),
+            GiftSoundSetting("doughnut", "Doughnut", true, GiftSoundId.SPARK),
+            GiftSoundSetting("perfume", "Perfume", true, GiftSoundId.BELL),
+            GiftSoundSetting("funny-cat", "Funny Cat", true, GiftSoundId.ARCADE),
+            GiftSoundSetting("galaxy", "Galaxy", true, GiftSoundId.ORBIT),
+            GiftSoundSetting("lion", "Lion", true, GiftSoundId.FANFARE),
+            GiftSoundSetting("drama-queen", "Drama Queen", true, GiftSoundId.CASCADE),
+            GiftSoundSetting("im-very-rich", "I'm Very Rich", true, GiftSoundId.TRIUMPH),
+            GiftSoundSetting("fireworks", "Fireworks", true, GiftSoundId.STAR),
+            GiftSoundSetting("diamond", "Diamond", true, GiftSoundId.GLASS)
+        )
+    }
+
+    object GiftSoundPolicy {
+        fun find(settings: List<GiftSoundSetting>, giftId: String, giftName: String): GiftSoundSetting? {
+            val normalizedId = giftId.trim().lowercase(Locale.ROOT)
+            val normalizedName = giftName.trim().lowercase(Locale.ROOT)
+            return settings.firstOrNull {
+                it.giftId.lowercase(Locale.ROOT) == normalizedId ||
+                    (normalizedName.isNotBlank() && it.giftName.lowercase(Locale.ROOT) == normalizedName)
+            }
+        }
+
+        fun resolve(settings: List<GiftSoundSetting>, giftId: String, giftName: String): GiftSoundId? =
+            find(settings, giftId, giftName)?.takeIf { it.enabled }?.soundId
+
+        fun uniqueSoundAssignment(settings: List<GiftSoundSetting>): Boolean =
+            settings.filter { it.enabled }.map { it.soundId }.distinct().size ==
+                settings.filter { it.enabled }.size
+    }
+
+    class GiftMessageDeduplicator(private val capacity: Int = 3000) {
+        private val seen = ArrayDeque<String>()
+        private val set = LinkedHashSet<String>()
+
+        @Synchronized
+        fun accept(event: PulseEvent): Boolean {
+            val key = buildString {
+                append(event.messageId.ifBlank { "${event.uniqueId}:${event.giftId}:${event.time}:${event.comboCount}" })
+                append(":")
+                append(event.comboCount)
+            }
+            if (!set.add(key)) return false
+            seen.addLast(key)
+            if (seen.size > capacity) set.remove(seen.removeFirst())
+            return true
+        }
+    }
+
+    class GiftSoundQueue(
+        private val capacity: Int = 24,
+        private val cooldownMs: Long = 500,
+        private val now: () -> Long = System::currentTimeMillis
+    ) {
+        private val queue = ArrayDeque<GiftSoundId>()
+        private val lastPlayed = mutableMapOf<GiftSoundId, Long>()
+
+        @Synchronized
+        fun enqueue(soundId: GiftSoundId): Boolean {
+            val current = now()
+            val previous = lastPlayed[soundId]
+            if (previous != null && current - previous < cooldownMs) return false
+            if (queue.size >= capacity) queue.removeFirst()
+            queue.addLast(soundId)
+            return true
+        }
+
+        @Synchronized
+        fun dequeue(): GiftSoundId? {
+            val sound = queue.removeFirstOrNull() ?: return null
+            lastPlayed[sound] = now()
+            return sound
+        }
+
+        @Synchronized
+        fun size(): Int = queue.size
+
+        @Synchronized
+        fun clear() = queue.clear()
     }
 }
 

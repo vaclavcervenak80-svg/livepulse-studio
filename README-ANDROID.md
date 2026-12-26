@@ -28,6 +28,8 @@ verziu `1.1.0` a versionCode `2` a pridáva SHA-256 do summary.
   ovládanie hlasu a prah veľkého darčeka.
 - Syntetizované tóny, bodový rebríček a ciele s priebehom.
 - Konfigurovateľný WebSocket LIVE konektor pre autorizované serverové pripojenie.
+- Schválený zoznam darčekov s povolením/zakázaním, stabilným priradeným
+  generovaným zvukom, náhľadom, hlasitosťou, cooldownom a voliteľným fallbackom.
 - Interný, jasne označený simulátor s testami emoji, zátvoriek, opakovaného spamu a darčekov
   rôznej hodnoty.
 - Nastavenia a lokálna perzistencia cez `SharedPreferences`.

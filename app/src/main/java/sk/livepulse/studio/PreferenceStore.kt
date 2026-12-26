@@ -22,6 +22,12 @@ data class StudioData(
     var liveConfig: LiveConfig = LiveConfig(),
     var liveUsername: String = "",
     var liveEnabled: Boolean = false,
+    val giftSounds: MutableList<GiftSoundSetting> =
+        GiftSoundCatalog.defaults.map { it }.toMutableList(),
+    var giftSoundVolume: Int = 70,
+    var giftFallbackEnabled: Boolean = false,
+    var giftMaxConcurrent: Int = 1,
+    var giftCooldownSeconds: Int = 1,
     var liveState: LiveConnectionState = LiveConnectionState.OFFLINE,
     var liveStatusMessage: String = "",
     val history: MutableList<String> = mutableListOf()
@@ -62,6 +68,26 @@ class PreferenceStore(context: Context) {
         )
         data.liveUsername = data.liveConfig.username
         data.liveEnabled = live.optBoolean("enabled", false)
+        data.giftSoundVolume = root.optInt("giftSoundVolume", 70).coerceIn(0, 100)
+        data.giftFallbackEnabled = root.optBoolean("giftFallbackEnabled", false)
+        data.giftMaxConcurrent = root.optInt("giftMaxConcurrent", 1).coerceIn(1, 3)
+        data.giftCooldownSeconds = root.optInt("giftCooldownSeconds", 1).coerceIn(0, 10)
+        val giftArray = root.optJSONArray("giftSounds")
+        if (giftArray != null) {
+            data.giftSounds.clear()
+            for (i in 0 until giftArray.length()) {
+                try {
+                    val item = giftArray.getJSONObject(i)
+                    val soundId = GiftSoundId.valueOf(item.getString("soundId"))
+                    data.giftSounds.add(GiftSoundSetting(
+                        item.getString("giftId"), item.getString("giftName"),
+                        item.optBoolean("enabled", true), soundId))
+                } catch (_: JSONException) {
+                } catch (_: IllegalArgumentException) {
+                }
+            }
+            if (data.giftSounds.isEmpty()) data.giftSounds.addAll(GiftSoundCatalog.defaults)
+        }
         readEvents(root.optJSONArray("events"), data.events)
         readRules(root.optJSONArray("rules"), data.rules)
         readGoals(root.optJSONArray("goals"), data.goals)
@@ -90,6 +116,18 @@ class PreferenceStore(context: Context) {
             .put("simulatorRunning", data.simulatorRunning)
             .put("simulatorIntervalSeconds", data.simulatorIntervalSeconds)
             .put("readMode", data.readMode)
+            .put("giftSoundVolume", data.giftSoundVolume)
+            .put("giftFallbackEnabled", data.giftFallbackEnabled)
+            .put("giftMaxConcurrent", data.giftMaxConcurrent)
+            .put("giftCooldownSeconds", data.giftCooldownSeconds)
+            .put("giftSounds", JSONArray().apply {
+                data.giftSounds.forEach { gift ->
+                    put(JSONObject().put("giftId", gift.giftId)
+                        .put("giftName", gift.giftName)
+                        .put("enabled", gift.enabled)
+                        .put("soundId", gift.soundId.name))
+                }
+            })
             .put("live", JSONObject()
                 .put("connectorUrl", data.liveConfig.connectorUrl)
                 .put("username", data.liveUsername)
