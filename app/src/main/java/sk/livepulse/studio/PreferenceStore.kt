@@ -19,6 +19,11 @@ data class StudioData(
     var simulatorRunning: Boolean = false,
     var simulatorIntervalSeconds: Int = 3,
     var readMode: String = "Prirodzený",
+    var liveConfig: LiveConfig = LiveConfig(),
+    var liveUsername: String = "",
+    var liveEnabled: Boolean = false,
+    var liveState: LiveConnectionState = LiveConnectionState.OFFLINE,
+    var liveStatusMessage: String = "",
     val history: MutableList<String> = mutableListOf()
 )
 
@@ -50,6 +55,13 @@ class PreferenceStore(context: Context) {
         data.simulatorRunning = root.optBoolean("simulatorRunning", false)
         data.simulatorIntervalSeconds = root.optInt("simulatorIntervalSeconds", 3).coerceIn(1, 30)
         data.readMode = root.optString("readMode", "Prirodzený")
+        val live = root.optJSONObject("live") ?: JSONObject()
+        data.liveConfig = LiveConfig(
+            connectorUrl = live.optString("connectorUrl", ""),
+            username = live.optString("username", "")
+        )
+        data.liveUsername = data.liveConfig.username
+        data.liveEnabled = live.optBoolean("enabled", false)
         readEvents(root.optJSONArray("events"), data.events)
         readRules(root.optJSONArray("rules"), data.rules)
         readGoals(root.optJSONArray("goals"), data.goals)
@@ -78,6 +90,10 @@ class PreferenceStore(context: Context) {
             .put("simulatorRunning", data.simulatorRunning)
             .put("simulatorIntervalSeconds", data.simulatorIntervalSeconds)
             .put("readMode", data.readMode)
+            .put("live", JSONObject()
+                .put("connectorUrl", data.liveConfig.connectorUrl)
+                .put("username", data.liveUsername)
+                .put("enabled", data.liveEnabled))
             .put("events", JSONArray().apply {
                 data.events.take(300).forEach { event ->
                     put(JSONObject().put("id", event.id).put("type", event.type.name)

@@ -27,6 +27,21 @@ jobs:
       - name: Run unit tests and assemble debug APK
         run: ./gradlew testDebugUnitTest assembleDebug
 
+      - name: Verify APK package and version
+        shell: bash
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -f "$APK"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          BADGING=$("$AAPT" dump badging "$APK")
+          echo "$BADGING" | grep -F "package: name='sk.livepulse.studio'"
+          echo "$BADGING" | grep -F "versionCode='2'"
+          echo "$BADGING" | grep -F "versionName='1.1.0'"
+          sha256sum "$APK" | tee app/build/outputs/apk/debug/app-debug.apk.sha256
+          echo "## APK" >> "$GITHUB_STEP_SUMMARY"
+          echo "Artifact: \`livepulse-studio-debug-apk\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "SHA-256: \`$(cut -d' ' -f1 app/build/outputs/apk/debug/app-debug.apk.sha256)\`" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:

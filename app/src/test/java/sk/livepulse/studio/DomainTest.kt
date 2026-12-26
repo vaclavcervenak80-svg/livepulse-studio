@@ -62,4 +62,53 @@ class DomainTest {
         assertFalse(giftRule.matches(PulseEvent(17, EventType.GIFT, "Miro", amount = 99)))
         assertTrue(giftRule.matches(PulseEvent(18, EventType.GIFT, "Miro", amount = 100)))
     }
+
+    @Test fun parsesRealChatFixtureWithUniqueIdentity() {
+        val event = LiveEventParser.parse(
+            """{"type":"chat","messageId":"chat-42","uniqueId":"jana_sk","nickname":"Jana","avatarUrl":"https://example/avatar.jpg","text":"Ahoj všetci","time":1234}"""
+        )!!
+        assertEquals(EventType.COMMENT, event.type)
+        assertEquals("@jana_sk", event.user)
+        assertEquals("jana_sk", event.uniqueId)
+        assertEquals("Jana", event.displayName)
+        assertEquals("Ahoj všetci", event.text)
+        assertEquals("chat-42", event.messageId)
+        assertEquals("LIVE", event.source)
+        assertEquals("https://example/avatar.jpg", event.avatarUrl)
+    }
+
+    @Test fun parserAcceptsNestedUserAndRejectsMissingIdentity() {
+        val event = LiveEventParser.parse(
+            """{"event":"comment","msgId":"m-1","user":{"uniqueId":"@marek","nickname":"Marek"},"comment":"Super"}"""
+        )!!
+        assertEquals("marek", event.uniqueId)
+        assertEquals("Marek", event.displayName)
+        assertNull(LiveEventParser.parse("""{"type":"chat","text":"bez používateľa"}"""))
+    }
+
+    @Test fun deduplicatesMessageIdsAndKeepsBoundedQueue() {
+        val deduper = MessageDeduplicator(3)
+        assertTrue(deduper.accept("a"))
+        assertFalse(deduper.accept("a"))
+        assertTrue(deduper.accept("b"))
+        assertTrue(deduper.accept("c"))
+        assertTrue(deduper.accept("d"))
+        assertTrue(deduper.accept("a"))
+    }
+
+    @Test fun reconnectBackoffIsExponentialAndJittered() {
+        val first = ReconnectPolicy.delayMs(0, 100)
+        val fifth = ReconnectPolicy.delayMs(5, 100)
+        assertEquals(1100, first)
+        assertTrue(fifth >= 32_000)
+        assertTrue(fifth <= 32_600)
+    }
+
+    @Test fun mapsConnectionErrorsToSlovakStates() {
+        assertEquals(LiveErrorCode.NOT_LIVE, LiveEventParser.parseError("""{"error":"not_live"}"""))
+        assertEquals(LiveErrorCode.RATE_LIMIT, LiveEventParser.parseError("""{"code":"429_rate_limit"}"""))
+        assertEquals(LiveErrorCode.SIGNATURE, LiveEventParser.parseError("""{"error":"403_signature"}"""))
+        assertTrue(LiveErrorCode.NETWORK.label.contains("siete"))
+        assertTrue(LiveErrorCode.PRIVATE.label.contains("súkromný"))
+    }
 }

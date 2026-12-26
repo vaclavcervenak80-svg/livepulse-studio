@@ -16,7 +16,8 @@ prístup na internet.
 
 Debug APK vznikne v `app/build/outputs/apk/debug/app-debug.apk`. V GitHub Actions
 sa pri každom pushi a pull requeste nahrá ako artefakt
-`livepulse-studio-debug-apk`.
+`livepulse-studio-debug-apk`. Workflow overuje package `sk.livepulse.studio`,
+verziu `1.1.0` a versionCode `2` a pridáva SHA-256 do summary.
 
 ## Funkcie
 
@@ -26,14 +27,19 @@ sa pri každom pushi a pull requeste nahrá ako artefakt
 - Fronta slovenského systémového TTS, filtre komentárov/sledovaní/zdieľaní,
   ovládanie hlasu a prah veľkého darčeka.
 - Syntetizované tóny, bodový rebríček a ciele s priebehom.
-- Interný simulátor s testami emoji, zátvoriek, opakovaného spamu a darčekov
+- Konfigurovateľný WebSocket LIVE konektor pre autorizované serverové pripojenie.
+- Interný, jasne označený simulátor s testami emoji, zátvoriek, opakovaného spamu a darčekov
   rôznej hodnoty.
 - Nastavenia a lokálna perzistencia cez `SharedPreferences`.
 
 ## Obmedzenia
 
-Simulátor vytvára iba lokálne testovacie dáta. Aplikácia sa nepripája k TikToku,
-nečíta živý chat a neobsahuje neoficiálne scrapovanie, prihlasovacie údaje,
-tokeny ani API kľúče. Model udalosti oddeľuje spracovanie udalostí od budúceho
-zdroja; akékoľvek živé pripojenie musí používať oficiálne rozhranie. Hlas závisí
-od dostupnosti slovenského hlasu v nastaveniach Androidu.
+V reálnom režime aplikácia neprodukuje falošné mená ani komentáre. TikTok LIVE
+pripojenie vyžaduje vlastný autorizovaný konektor. Endpoint a API kľúč sa
+nastavujú v aplikácii; kľúč sa šifruje cez Android Keystore. GitHub Actions nemá
+TikTok LIVE účet a nemožno v CI overiť skutočný chat.
+
+Konektor musí dodržať TikTok podmienky, nepoužívať obídenie CAPTCHA, CAPTCHu ani
+prístupových ochrán. Debug APK v CI nepoužíva produkčný podpis a nemusí podporovať
+in-place aktualizáciu nad inou debug alebo release inštaláciou. Pre aktualizáciu
+sa použije jedinečný release keystore uložený ako GitHub Secret.

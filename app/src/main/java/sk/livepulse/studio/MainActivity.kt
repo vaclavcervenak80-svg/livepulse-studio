@@ -15,9 +15,11 @@ import java.util.Locale
 import kotlin.random.Random
 
 class MainActivity : Activity() {
-    private val pages = listOf("Prehľad", "Udalosti", "Pravidlá", "Hlas", "Zvuky", "Body", "Ciele", "Simulátor", "Nastavenia")
+    private val pages = listOf("Domov", "Chat", "Akcie", "Nastavenia")
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var store: PreferenceStore
+    private lateinit var credentials: SecureCredentialStore
+    private lateinit var liveConnection: LiveConnection
     private lateinit var data: StudioData
     private lateinit var speech: NativeSpeech
     private lateinit var sounds: PulseSounds
@@ -25,6 +27,7 @@ class MainActivity : Activity() {
     private lateinit var pageBody: LinearLayout
     private lateinit var currentContainer: LinearLayout
     private lateinit var statusView: TextView
+    private lateinit var liveUsernameInput: EditText
     private var page = 0
     private var eventFilter: EventType? = null
     private var soundVolume = 70
@@ -38,9 +41,19 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = PreferenceStore(this)
+        credentials = SecureCredentialStore(this)
         data = store.load()
         soundVolume = data.soundVolume
         data.simulatorRunning = false
+        liveConnection = LiveConnection(this, ::addEvent) { state, message ->
+            runOnUiThread {
+                data.liveState = state
+                data.liveStatusMessage = message ?: ""
+                persist()
+                statusView.text = liveStatusText()
+                render()
+            }
+        }
         eventSource = InternalSimulator(handler, { data.simulatorIntervalSeconds * 1000L }) {
             sampleEvent(EventType.entries.random())
         }
@@ -56,12 +69,15 @@ class MainActivity : Activity() {
         sounds = PulseSounds()
         buildShell()
         render()
+        if (data.liveEnabled && data.liveUsername.isNotBlank() && data.liveConfig.connectorUrl.isNotBlank()) {
+            liveConnection.connect(data.liveUsername, data.liveConfig.connectorUrl, credentials.loadApiKey())
+        }
     }
 
     private fun buildShell() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFF101727.toInt())
+            setBackgroundColor(0xFF071314.toInt())
         }
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -70,41 +86,75 @@ class MainActivity : Activity() {
         top.addView(TextView(this).apply {
             text = "LIVEPULSE STUDIO"
             textSize = 12f
-            setTextColor(0xFF9CA8C4.toInt())
+            setTextColor(0xFF7FB9B1.toInt())
             letterSpacing = 0.15f
         })
         top.addView(TextView(this).apply {
-            text = "Tvoj prenos. Tvoje pravidlá."
+            text = "LIVE riadenie"
             textSize = 23f
             setTextColor(0xFFFFFFFF.toInt())
             setPadding(0, dp(3), 0, dp(10))
-            contentDescription = "LivePulse Studio. Tvoj prenos. Tvoje pravidlá."
+            contentDescription = "LivePulse Studio. LIVE riadenie."
         })
         statusView = TextView(this).apply {
             textSize = 14f
-            setTextColor(0xFFE0E7FF.toInt())
+            setTextColor(0xFFE8F1EF.toInt())
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            setBackgroundColor(0xFF202B43.toInt())
+            setBackgroundColor(0xFF143337.toInt())
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         top.addView(statusView)
+
+        val connectCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setBackgroundColor(0xFF123033.toInt())
+        }
+        liveUsernameInput = EditText(this).apply {
+            hint = "@tvoj_username"
+            setText(data.liveUsername)
+            setTextColor(0xFFFFFFFF.toInt())
+            setHintTextColor(0xFF91AAA6.toInt())
+            textSize = 17f
+            minHeight = dp(52)
+            contentDescription = "TikTok používateľské meno"
+        }
+        connectCard.addView(liveUsernameInput)
+        val connectRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val connectButton = Button(this).apply {
+            text = "PRIPOJIŤ"
+            minHeight = dp(52)
+            setTextColor(0xFFFFFFFF.toInt())
+            setBackgroundColor(0xFFFF5C69.toInt())
+            contentDescription = "Pripojiť skutočný TikTok LIVE"
+            setOnClickListener {
+                val username = liveUsernameInput.text.toString()
+                data.liveUsername = username.trim()
+                data.liveConfig = data.liveConfig.copy(username = data.liveUsername)
+                data.liveEnabled = data.liveConfig.connectorUrl.isNotBlank()
+                persist()
+                liveConnection.connect(username, data.liveConfig.connectorUrl, credentials.loadApiKey())
+                announce(if (data.liveConfig.connectorUrl.isBlank())
+                    "Najprv nastav konektorový endpoint." else "Pripájanie k TikTok LIVE.")
+            }
+        }
+        connectRow.addView(connectButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val disconnectButton = Button(this).apply {
+            text = "Odpojiť"
+            minHeight = dp(52)
+            setTextColor(0xFFBFD1CE.toInt())
+            setOnClickListener {
+                data.liveEnabled = false
+                persist()
+                liveConnection.stop()
+                announce("Pripojenie zastavené")
+            }
+        }
+        connectRow.addView(disconnectButton, LinearLayout.LayoutParams(dp(110), ViewGroup.LayoutParams.WRAP_CONTENT))
+        connectCard.addView(connectRow)
+        top.addView(connectCard)
         root.addView(top)
-        val navigation = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            contentDescription = "Navigácia medzi obrazovkami"
-        }
-        val navItems = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        pages.forEachIndexed { index, label ->
-            navItems.addView(button(label, "Otvoriť obrazovku $label") {
-                page = index
-                render()
-                announce("Obrazovka: $label")
-            }.apply { isSelected = index == page }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(52)).apply {
-                setMargins(dp(4), dp(2), dp(4), dp(4))
-            })
-        }
-        navigation.addView(navItems)
-        root.addView(navigation)
+
         val scroll = ScrollView(this).apply { isFillViewport = true }
         pageBody = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -113,32 +163,112 @@ class MainActivity : Activity() {
         currentContainer = pageBody
         scroll.addView(pageBody)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(4), dp(4), dp(4), dp(6))
+            setBackgroundColor(0xFF0D2022.toInt())
+            contentDescription = "Spodná mobilná navigácia"
+        }
+        pages.forEachIndexed { index, label ->
+            bottom.addView(Button(this).apply {
+                text = label
+                minHeight = dp(56)
+                textSize = 12f
+                setTextColor(if (index == page) 0xFFFF767F.toInt() else 0xFF9FB1AE.toInt())
+                contentDescription = "Otvoriť $label"
+                setOnClickListener { page = index; render(); announce("Obrazovka: $label") }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        root.addView(bottom)
         setContentView(root)
     }
 
     private fun render() {
-        statusView.text = if (data.simulatorRunning) "SIMULÁTOR BEŽÍ · každých ${data.simulatorIntervalSeconds} s"
-        else "SIMULÁTOR ZASTAVENÝ · bez živého pripojenia"
+        statusView.text = liveStatusText()
         pageBody.removeAllViews()
         currentContainer = pageBody
         when (page) {
             0 -> dashboard()
             1 -> eventsPage()
-            2 -> rulesPage()
-            3 -> ttsPage()
-            4 -> soundsPage()
-            5 -> scoresPage()
-            6 -> goalsPage()
-            7 -> simulatorPage()
-            8 -> settingsPage()
+            2 -> actionsPage()
+            3 -> settingsPage()
         }
+    }
+
+    private fun liveStatusText(): String {
+        val live = when (data.liveState) {
+            LiveConnectionState.CONNECTED -> "LIVE · PRIPOJENÉ"
+            LiveConnectionState.CONNECTING -> "PRIPÁJANIE"
+            LiveConnectionState.RECONNECTING -> "OBNOVUJEM PRIPOJENIE"
+            LiveConnectionState.ERROR -> "CHYBA · ${data.liveStatusMessage}"
+            LiveConnectionState.OFFLINE -> "ODPOJENÉ"
+        }
+        val simulator = if (data.simulatorRunning) " · TESTOVACÍ SIMULÁTOR BEŽÍ" else ""
+        return "$live$simulator"
+    }
+
+    private fun actionsPage() {
+        heading("Akcie a udalosti")
+        val features = listOf(
+            "Pravidlá" to "Automatizácie",
+            "Zvuky" to "Tóny udalostí",
+            "TTS" to "Slovenský hlas",
+            "Darčeky/ciele" to "Ciele komunity",
+            "Overlay" to "Pre stream",
+            "Body" to "Rebríček"
+        )
+        features.chunked(2).forEach { pair ->
+            row {
+                pair.forEach { (title, subtitle) ->
+                    card(title, subtitle, weight = 1f) {
+                        actionButton("Otvoriť") {
+                            page = when (title) {
+                                "Pravidlá" -> 2
+                                "Zvuky" -> 2
+                                "TTS" -> 2
+                                "Darčeky/ciele" -> 2
+                                "Overlay" -> 2
+                                else -> 2
+                            }
+                            render()
+                        }
+                    }
+                }
+            }
+        }
+        rulesPage()
+        soundsPage()
+        ttsPage()
+        goalsPage()
+        scoresPage()
+        simulatorPage()
     }
 
     private fun dashboard() {
         heading("Prehľad")
         val count = data.events.size
         card {
-            label("Stav simulátora")
+            label("TikTok LIVE")
+            label(if (data.liveState == LiveConnectionState.CONNECTED)
+                "LIVE pripojené · ${data.liveUsername.ifBlank { "@" }}"
+                else "Skutočné komentáre vyžadujú nastavený bezpečný konektor.")
+            row {
+                actionButton(if (data.liveState == LiveConnectionState.CONNECTED) "Odpojené" else "Pripojiť") {
+                    if (data.liveState == LiveConnectionState.CONNECTED) {
+                        data.liveEnabled = false
+                        persist()
+                        liveConnection.stop()
+                    } else {
+                        data.liveEnabled = true
+                        persist()
+                        liveConnection.connect(data.liveUsername, data.liveConfig.connectorUrl, credentials.loadApiKey())
+                    }
+                }
+            }
+        }
+        card {
+            label("Testovací režim")
             label(if (data.simulatorRunning) "Beží · každých ${data.simulatorIntervalSeconds} sekundy" else "Zastavený · testovacie dáta")
             row {
                 actionButton(if (data.simulatorRunning) "Pozastaviť" else "Spustiť simulátor") {
@@ -203,7 +333,9 @@ class MainActivity : Activity() {
         if (visible.isEmpty()) empty("Zatiaľ tu nie sú žiadne udalosti. Skús simulátor.")
         visible.forEach { event ->
             card {
-                label("${event.type.label} · ${event.user}")
+                val identity = if (event.displayName.isNotBlank())
+                    "${event.displayName} · ${event.user}" else event.user
+                label("${event.type.label} · $identity · ${event.source}")
                 if (event.text.isNotBlank()) label(event.text)
                 if (event.type == EventType.GIFT) label("Hodnota: ${event.amount}")
                 label("${formatTime(event.time)} · ${if (event.read) "prečítané" else "neprečítané"}")
@@ -364,7 +496,7 @@ class MainActivity : Activity() {
     private fun simulatorPage() {
         heading("Simulátor udalostí")
         card {
-            label("Iba interné testovacie dáta. LivePulse sa nepripája k TikToku ani inému živému zdroju.")
+            label("Iba jasne označené interné testovacie dáta. Tieto udalosti sa nepoužívajú ako skutočný LIVE chat.")
             row {
                 actionButton(if (data.simulatorRunning) "Pozastaviť" else "Spustiť") {
                     setSimulator(!data.simulatorRunning)
@@ -398,6 +530,35 @@ class MainActivity : Activity() {
 
     private fun settingsPage() {
         heading("Nastavenia")
+        card {
+            label("TikTok LIVE konektor")
+            label("Podporovaný je WebSocket endpoint, ktorý poskytuje overené JSON udalosti. Aplikácia nescrapuje a neobchádza ochrany.")
+            val connector = EditText(this).apply {
+                hint = "wss://server.example/live"
+                setText(data.liveConfig.connectorUrl)
+                setTextColor(0xFFFFFFFF.toInt())
+                setHintTextColor(0xFF91AAA6.toInt())
+                contentDescription = "URL konektorového WebSocket endpointu"
+            }
+            currentContainer.addView(connector)
+            val apiKey = EditText(this).apply {
+                hint = "API kľúč konektora (voliteľné)"
+                setText("")
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                setTextColor(0xFFFFFFFF.toInt())
+                setHintTextColor(0xFF91AAA6.toInt())
+                contentDescription = "API kľúč konektora"
+            }
+            currentContainer.addView(apiKey)
+            actionButton("Uložiť nastavenie konektora") {
+                val url = connector.text.toString().trim()
+                data.liveConfig = data.liveConfig.copy(connectorUrl = url)
+                credentials.saveApiKey(apiKey.text.toString().trim())
+                persist()
+                announce("Nastavenie konektora uložené")
+            }
+            label("API kľúč je šifrovane uložený v Android Keystore. Kľúč sa nezobrazuje ani sa neukladá do zdrojového kódu.")
+        }
         card {
             label("Jazyk")
             label("Rozhranie je dostupné v slovenčine.")
@@ -442,9 +603,9 @@ class MainActivity : Activity() {
         }
         card {
             label("O aplikácii")
-            label("LivePulse Studio · verzia 1.0.0")
-            label("Natívna Android aplikácia na lokálne testovanie udalostí, pravidiel, bodov a hlasu.")
-            label("Žiadne živé pripojenie. Budúci zdroj udalostí musí používať oficiálne rozhranie.")
+            label("LivePulse Studio · verzia 1.1.0")
+            label("Natívna Android aplikácia pre LIVE chat, pravidlá, udalosti, bodový systém, TTS a simulátor.")
+            label("Skutočné pripojenie vyžaduje vlastný autorizovaný konektor; CI ho nemôže overiť.")
         }
     }
 
@@ -758,6 +919,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        liveConnection.stop()
         eventSource.stop()
         data.simulatorRunning = false
         persist()
