@@ -192,7 +192,7 @@ class MainActivity : Activity() {
         heading("Udalosti")
         label("${data.events.size} uložených udalostí · najnovšie navrchu")
         val filters = horizontal()
-        listOf(null) .plus(EventType.entries).forEach { type ->
+        (listOf<EventType?>(null) + EventType.entries).forEach { type ->
             filters.addView(button(type?.label ?: "Všetky", "Filtrovať: ${type?.label ?: "všetky udalosti"}") {
                 eventFilter = type
                 render()
@@ -682,8 +682,6 @@ class MainActivity : Activity() {
             currentContainer = previous
         }
     }
-
-    private fun card(content: LinearLayout.() -> Unit) = card(content = content)
 
     private fun row(content: LinearLayout.() -> Unit) {
         val layout = LinearLayout(this).apply {
