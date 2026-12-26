@@ -56,121 +56,6 @@ object TtsPolicy {
             EventType.LIKE -> return null
         }
 
-        object LiveEventParser {
-            fun parse(raw: String, fallbackTime: Long = System.currentTimeMillis()): PulseEvent? {
-                val root = try {
-                    org.json.JSONObject(raw)
-                } catch (_: org.json.JSONException) {
-                    return null
-                }
-                val typeName = root.optString("type",
-                    root.optString("event",
-                        root.optString("method", ""))).lowercase(Locale.ROOT)
-                val type = when {
-                    typeName.contains("chat") || typeName.contains("comment") -> EventType.COMMENT
-                    typeName.contains("follow") -> EventType.FOLLOW
-                    typeName.contains("share") -> EventType.SHARE
-                    typeName.contains("gift") -> EventType.GIFT
-                    typeName.contains("like") -> EventType.LIKE
-                    else -> return null
-                }
-                val userObject = root.optJSONObject("user")
-                val uniqueId = root.optString("uniqueId",
-                    root.optString("unique_id",
-                        userObject?.optString("uniqueId", "") ?: ""))
-                    .trim().trimStart('@')
-                val displayName = root.optString("displayName",
-                    root.optString("nickname",
-                        userObject?.optString("nickname",
-                            userObject?.optString("displayName", "") ?: "") ?: ""))
-                    .trim()
-                val avatarUrl = root.optString("avatarUrl",
-                    root.optString("avatar_url",
-                        userObject?.optString("avatarUrl",
-                            userObject?.optString("avatar_url", "") ?: "") ?: ""))
-                    .trim()
-                val messageId = root.optString("messageId",
-                    root.optString("msgId",
-                        root.optString("id", ""))).trim()
-                val text = root.optString("text",
-                    root.optString("comment",
-                        root.optString("content", ""))).trim()
-                val amount = root.optInt("amount",
-                    root.optInt("diamondCount",
-                        root.optInt("giftCount", 0)))
-                val identity = displayName.ifBlank { uniqueId }
-                if (uniqueId.isBlank() && displayName.isBlank()) return null
-                val stableId = messageId.ifBlank { "live:${fallbackTime}:${uniqueId}:${text.hashCode()}" }
-                val numericId = (stableId.hashCode().toLong() and Long.MAX_VALUE)
-                return PulseEvent(numericId, type, if (uniqueId.isNotBlank()) "@$uniqueId" else displayName,
-                    text, amount, root.optLong("time", fallbackTime), false, stableId,
-                    displayName, avatarUrl, "LIVE", uniqueId)
-            }
-
-            fun parseError(raw: String): LiveErrorCode? {
-                val root = try {
-                    org.json.JSONObject(raw)
-                } catch (_: org.json.JSONException) {
-                    return null
-                }
-                val code = root.optString("error",
-                    root.optString("code",
-                        root.optString("status", ""))).lowercase(Locale.ROOT)
-                if (code.isBlank() || code == "ok" || code == "connected" || code == "pong") return null
-                return LiveErrorCode.from(code)
-            }
-        }
-
-        enum class LiveConnectionState(val label: String) {
-            OFFLINE("Odpojené"), CONNECTING("Pripájanie"), CONNECTED("LIVE pripojené"),
-            RECONNECTING("Obnovovanie pripojenia"), ERROR("Chyba")
-        }
-
-        enum class LiveErrorCode(val label: String) {
-            NOT_LIVE("Pre tento účet práve nebeží LIVE."),
-            PRIVATE("Prenos je súkromný alebo nedostupný."),
-            UNAVAILABLE("Používateľský účet nie je dostupný."),
-            RATE_LIMIT("TikTok alebo konektor ohraničil požiadavky. Skús to znova."),
-            SIGNATURE("Konektor odmietol podpis alebo prístupový kľúč."),
-            NETWORK("Výpadok siete. Skontroluj pripojenie."),
-            CONNECTOR("Konektorový endpoint nie je dostupný alebo má neplatnú odpoveď."),
-            UNKNOWN("Nepodarilo sa nadviazať pripojenie.");
-
-            companion object {
-                fun from(code: String): LiveErrorCode = when {
-                    code.contains("not_live") || code.contains("offline") || code.contains("no_live") -> NOT_LIVE
-                    code.contains("private") -> PRIVATE
-                    code.contains("unavailable") || code.contains("404") -> UNAVAILABLE
-                    code.contains("rate") || code.contains("429") -> RATE_LIMIT
-                    code.contains("sign") || code.contains("401") || code.contains("403") -> SIGNATURE
-                    code.contains("network") || code.contains("timeout") -> NETWORK
-                    code.contains("connector") || code.contains("502") || code.contains("500") -> CONNECTOR
-                    else -> UNKNOWN
-                }
-            }
-        }
-
-        class MessageDeduplicator(private val capacity: Int = 5000) {
-            private val seen = ArrayDeque<String>()
-            private val set = LinkedHashSet<String>()
-            @Synchronized
-            fun accept(messageId: String): Boolean {
-                if (messageId.isBlank()) return true
-                if (!set.add(messageId)) return false
-                seen.addLast(messageId)
-                if (seen.size > capacity) set.remove(seen.removeFirst())
-                return true
-            }
-        }
-
-        object ReconnectPolicy {
-            fun delayMs(attempt: Int, random: Long = kotlin.random.Random.nextLong()): Long {
-                val exponent = (attempt.coerceIn(0, 8)).toDouble()
-                val base = (1000.0 * Math.pow(2.0, exponent)).coerceAtMost(60_000.0)
-                val jitter = kotlin.math.abs(random % 500)
-                return (base + jitter).toLong()
-            }
-        }
         val cleaned = cleanForSpeech(raw) ?: return null
         val commentText = if (event.type == EventType.COMMENT) cleaned.substringAfter(": ", cleaned) else cleaned
         val normalizedBody = normalize(commentText)
@@ -216,6 +101,122 @@ object TtsPolicy {
         .replace(Regex("[^\\p{L}\\p{N} ]"), "")
         .replace(Regex("\\s+"), " ")
         .trim()
+}
+
+object LiveEventParser {
+    fun parse(raw: String, fallbackTime: Long = System.currentTimeMillis()): PulseEvent? {
+        val root = try {
+            org.json.JSONObject(raw)
+        } catch (_: org.json.JSONException) {
+            return null
+        }
+        val typeName = root.optString("type",
+            root.optString("event",
+                root.optString("method", ""))).lowercase(Locale.ROOT)
+        val type = when {
+            typeName.contains("chat") || typeName.contains("comment") -> EventType.COMMENT
+            typeName.contains("follow") -> EventType.FOLLOW
+            typeName.contains("share") -> EventType.SHARE
+            typeName.contains("gift") -> EventType.GIFT
+            typeName.contains("like") -> EventType.LIKE
+            else -> return null
+        }
+        val userObject = root.optJSONObject("user")
+        val uniqueId = root.optString("uniqueId",
+            root.optString("unique_id",
+                userObject?.optString("uniqueId", "") ?: ""))
+            .trim().trimStart('@')
+        val displayName = root.optString("displayName",
+            root.optString("nickname",
+                userObject?.optString("nickname",
+                    userObject?.optString("displayName", "") ?: "") ?: ""))
+            .trim()
+        val avatarUrl = root.optString("avatarUrl",
+            root.optString("avatar_url",
+                userObject?.optString("avatarUrl",
+                    userObject?.optString("avatar_url", "") ?: "") ?: ""))
+            .trim()
+        val messageId = root.optString("messageId",
+            root.optString("msgId",
+                root.optString("id", ""))).trim()
+        val text = root.optString("text",
+            root.optString("comment",
+                root.optString("content", ""))).trim()
+        val amount = root.optInt("amount",
+            root.optInt("diamondCount",
+                root.optInt("giftCount", 0)))
+        if (uniqueId.isBlank() && displayName.isBlank()) return null
+        val stableId = messageId.ifBlank { "live:${fallbackTime}:${uniqueId}:${text.hashCode()}" }
+        val numericId = stableId.hashCode().toLong() and Long.MAX_VALUE
+        return PulseEvent(numericId, type, if (uniqueId.isNotBlank()) "@$uniqueId" else displayName,
+            text, amount, root.optLong("time", fallbackTime), false, stableId,
+            displayName, avatarUrl, "LIVE", uniqueId)
+    }
+
+    fun parseError(raw: String): LiveErrorCode? {
+        val root = try {
+            org.json.JSONObject(raw)
+        } catch (_: org.json.JSONException) {
+            return null
+        }
+        val code = root.optString("error",
+            root.optString("code",
+                root.optString("status", ""))).lowercase(Locale.ROOT)
+        if (code.isBlank() || code == "ok" || code == "connected" || code == "pong") return null
+        return LiveErrorCode.from(code)
+    }
+}
+
+enum class LiveConnectionState(val label: String) {
+    OFFLINE("Odpojené"), CONNECTING("Pripájanie"), CONNECTED("LIVE pripojené"),
+    RECONNECTING("Obnovovanie pripojenia"), ERROR("Chyba")
+}
+
+enum class LiveErrorCode(val label: String) {
+    NOT_LIVE("Pre tento účet práve nebeží LIVE."),
+    PRIVATE("Prenos je súkromný alebo nedostupný."),
+    UNAVAILABLE("Používateľský účet nie je dostupný."),
+    RATE_LIMIT("TikTok alebo konektor ohraničil požiadavky. Skús to znova."),
+    SIGNATURE("Konektor odmietol podpis alebo prístupový kľúč."),
+    NETWORK("Výpadok siete. Skontroluj pripojenie."),
+    CONNECTOR("Konektorový endpoint nie je dostupný alebo má neplatnú odpoveď."),
+    UNKNOWN("Nepodarilo sa nadviazať pripojenie.");
+
+    companion object {
+        fun from(code: String): LiveErrorCode = when {
+            code.contains("not_live") || code.contains("offline") || code.contains("no_live") -> NOT_LIVE
+            code.contains("private") -> PRIVATE
+            code.contains("unavailable") || code.contains("404") -> UNAVAILABLE
+            code.contains("rate") || code.contains("429") -> RATE_LIMIT
+            code.contains("sign") || code.contains("401") || code.contains("403") -> SIGNATURE
+            code.contains("network") || code.contains("timeout") -> NETWORK
+            code.contains("connector") || code.contains("502") || code.contains("500") -> CONNECTOR
+            else -> UNKNOWN
+        }
+    }
+}
+
+class MessageDeduplicator(private val capacity: Int = 5000) {
+    private val seen = ArrayDeque<String>()
+    private val set = LinkedHashSet<String>()
+
+    @Synchronized
+    fun accept(messageId: String): Boolean {
+        if (messageId.isBlank()) return true
+        if (!set.add(messageId)) return false
+        seen.addLast(messageId)
+        if (seen.size > capacity) set.remove(seen.removeFirst())
+        return true
+    }
+}
+
+object ReconnectPolicy {
+    fun delayMs(attempt: Int, random: Long = kotlin.random.Random.nextLong()): Long {
+        val exponent = attempt.coerceIn(0, 8).toDouble()
+        val base = (1000.0 * Math.pow(2.0, exponent)).coerceAtMost(60_000.0)
+        val jitter = kotlin.math.abs(random % 500)
+        return (base + jitter).toLong()
+    }
 }
 
 object Scoring {

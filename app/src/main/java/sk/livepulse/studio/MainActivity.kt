@@ -533,7 +533,7 @@ class MainActivity : Activity() {
         card {
             label("TikTok LIVE konektor")
             label("Podporovaný je WebSocket endpoint, ktorý poskytuje overené JSON udalosti. Aplikácia nescrapuje a neobchádza ochrany.")
-            val connector = EditText(this).apply {
+            val connector = EditText(this@MainActivity).apply {
                 hint = "wss://server.example/live"
                 setText(data.liveConfig.connectorUrl)
                 setTextColor(0xFFFFFFFF.toInt())
@@ -541,7 +541,7 @@ class MainActivity : Activity() {
                 contentDescription = "URL konektorového WebSocket endpointu"
             }
             currentContainer.addView(connector)
-            val apiKey = EditText(this).apply {
+            val apiKey = EditText(this@MainActivity).apply {
                 hint = "API kľúč konektora (voliteľné)"
                 setText("")
                 inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
