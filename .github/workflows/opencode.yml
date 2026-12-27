@@ -13,14 +13,15 @@ on:
         default: android/livepulse-studio
         type: string
       model:
-        description: "Model (Gemini vyžaduje secret GEMINI_API_KEY)"
+        description: "Model (NVIDIA vyžaduje secret NVIDIA_API_KEY)"
         required: true
         default: opencode/deepseek-v4.1-flash-free
         type: choice
         options:
           - opencode/deepseek-v4.1-flash-free
-          - google/gemini-3.8-flash
-          - google/gemini-4-hydrogen
+          - nvidia/z-ai/glm-5.3-flash
+          - nvidia/nvidia/nemotron-3-ultra-550b-a55b
+          - nvidia/moonshotai/kimi-k3.1-pro
 
 permissions:
   contents: write
@@ -43,12 +44,36 @@ jobs:
           echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      - name: Nastaviť NVIDIA providera pre OpenCode
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.config/opencode"
+          cat > "$HOME/.config/opencode/opencode.json" <<'JSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "provider": {
+              "nvidia": {
+                "npm": "@ai-sdk/openai-compatible",
+                "name": "NVIDIA",
+                "options": {
+                  "baseURL": "https://integrate.api.nvidia.com/v1",
+                  "apiKey": "{env:NVIDIA_API_KEY}"
+                },
+                "models": {
+                  "z-ai/glm-5.3-flash": { "name": "GLM 5.3 Flash (NVIDIA)" },
+                  "nvidia/nemotron-3-ultra-550b-a55b": { "name": "Nemotron 3 Ultra 550B (NVIDIA)" },
+                  "moonshotai/kimi-k3.1-pro": { "name": "Kimi K3.1 Pro (NVIDIA)" }
+                }
+              }
+            }
+          }
+          JSON
+
       - name: Spustiť OpenCode
         shell: bash
         env:
           ULOHA: ${{ inputs.uloha }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
         run: |
           opencode run --model "${{ inputs.model }}" "$ULOHA
 
