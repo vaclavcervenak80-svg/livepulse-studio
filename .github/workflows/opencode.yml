@@ -1,0 +1,72 @@
+name: OpenCode staviteľ
+
+on:
+  workflow_dispatch:
+    inputs:
+      uloha:
+        description: "Úloha pre OpenCode"
+        required: true
+        type: string
+      vetva:
+        description: "Základná vetva"
+        required: true
+        default: android/livepulse-studio
+        type: string
+      model:
+        description: "Model (Gemini vyžaduje secret GEMINI_API_KEY)"
+        required: true
+        default: opencode/deepseek-v4.1-flash-free
+        type: choice
+        options:
+          - opencode/deepseek-v4.1-flash-free
+          - google/gemini-3.8-flash
+          - google/gemini-4-hydrogen
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  opencode:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Stiahnuť zvolenú základnú vetvu
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.vetva }}
+          fetch-depth: 0
+
+      - name: Nainštalovať OpenCode v2
+        shell: bash
+        run: |
+          curl -fsSL https://opencode.ai/v2/install | bash
+          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Spustiť OpenCode
+        shell: bash
+        env:
+          ULOHA: ${{ inputs.uloha }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          opencode run --model "${{ inputs.model }}" "$ULOHA
+
+          Dôležité pokyny: Pracuj len na Android aplikácii. Používaj slovenský TalkBack / slovenské prístupné popisy. Nepoškoď existujúce prostredie ani existujúci kód mimo úlohy. Zachovaj balík sk.livepulse.studio a pevné podpisovanie (fixed signing). Ak je to možné, spusti unit testy a assembleDebug."
+
+      - name: Uložiť zmeny do novej vetvy
+        shell: bash
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "OpenCode neurobil žiadne zmeny."
+            exit 0
+          fi
+          BRANCH="opencode/${{ github.run_id }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add -A
+          git commit -m "OpenCode: zmeny z úlohy ${{ github.run_id }}"
+          git push origin "$BRANCH"
+          echo "Nová vetva: $BRANCH"
+          echo "Nová vetva: $BRANCH" >> "$GITHUB_STEP_SUMMARY"
