@@ -38,7 +38,7 @@ class MainActivity : ComponentActivity() {
     private val permissionRequest = 41
 
     private val purple = Color.rgb(143, 92, 255)
-    private val background = Color.rgb(18, 16, 31)
+    private val appBackground = Color.rgb(18, 16, 31)
     private val panel = Color.rgb(36, 31, 57)
     private val white = Color.WHITE
 
@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(22, 28, 22, 18)
-            setBackgroundColor(background)
+            setBackgroundColor(appBackground)
         }
 
         val title = TextView(this).apply {
@@ -142,7 +142,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
         if (requestCode == permissionRequest && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             loadSongs()
