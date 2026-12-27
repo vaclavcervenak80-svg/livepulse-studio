@@ -5,6 +5,15 @@
 # Qwen3-Coder free cez OpenRouter vyzaduje OPENROUTER_API_KEY a endpoint moze byt
 # docasne nedostupny (overene 2026-12-27) - vtedy beh jasne zlyha.
 # Ziadne platene kluce ani secrety sa necommituju.
+# Novi agenti: openhands, crush, continue, cline (CLI v Actions, rovnake bezplatne
+# modely bez kluca DeepSeek/GLM/MiniMax cez endpoint vyssie).
+# PRESKOCENE: Junie Lite je len IDE (JetBrains) - v GitHub Actions bezat nemoze.
+# PRESKOCENE: roo-code je rozsirenie VS Code bez samostatneho CLI - v Actions nebezi.
+# PRESKOCENE: freebuff ma CLI, ale len vlastne modely/sluzbu s reklamami, bez volby
+# vlastneho OpenAI-kompatibilneho endpointu a bez zdokumentovaneho headless rezimu,
+# takze nevie pouzit zvoleny bezplatny model bez kluca.
+# POZOR: nove vetvy neboli spustene (zamerne); flagy su podla dokumentacie/npm
+# balickov a pri prvom behu ich moze byt treba doladit podla aktualnej verzie.
 name: Zahranicni agenti (bezplatni)
 
 on:
@@ -31,6 +40,10 @@ on:
           - mistral-vibe
           - goose
           - aider
+          - openhands
+          - crush
+          - continue
+          - cline
       model:
         description: "Bezplatny model. bez-kluca = hned; NVIDIA/OpenRouter = treba bezplatny secret"
         required: true
@@ -164,6 +177,22 @@ jobs:
               pip install aider-chat
               aider --model "openai/$MODEL_ID" --message "$PROMPT" --yes-always --no-auto-commits --map-tokens 4096
               ;;
+            openhands)
+              pip install --quiet openhands-ai
+              LLM_MODEL="openai/$MODEL_ID" LLM_BASE_URL=$BASE_URL LLM_API_KEY=$API_KEY openhands --headless --task "$PROMPT" --override-with-envs ;;
+            crush)
+              npm install -g @charmland/crush
+              printf '{\n  "$schema": "https://charm.land/crush.json",\n  "providers": {"free": {"type": "openai-compat", "base_url": "%s", "api_key": "%s", "models": [{"id": "%s", "name": "%s"}]}},\n  "models": {"large": {"model": "%s", "provider": "free"}, "small": {"model": "%s", "provider": "free"}}\n}\n' "$BASE_URL" "$API_KEY" "$MODEL_ID" "$MODEL_ID" "$MODEL_ID" "$MODEL_ID" > crush.json
+              crush run --yolo "$PROMPT" ;;
+            continue)
+              npm install -g @continuedev/cli
+              mkdir -p .continue
+              printf 'name: LivePulse free\nversion: 1.0.0\nmodels:\n  - name: free\n    provider: openai\n    model: %s\n    apiBase: %s\n    apiKey: %s\n    roles: [chat, edit, apply]\n' "$MODEL_ID" "$BASE_URL" "$API_KEY" > .continue/config.yaml
+              cn --config .continue/config.yaml --auto -p "$PROMPT" ;;
+            cline)
+              npm install -g cline
+              cline auth --provider openai-compatible --apikey "$API_KEY" --modelid "$MODEL_ID" --baseurl "$BASE_URL"
+              cline --yolo "$PROMPT" ;;
             *) echo "::error::Neznamy agent: $AGENT"; exit 1 ;;
           esac
       - name: Uloz zmeny do novej vetvy (nikdy nemerguj)
@@ -176,7 +205,7 @@ jobs:
           git config user.email "actions@github.com"
           BRANCH="zahranicny/${AGENT}-${{ github.run_id }}"
           git checkout -b "$BRANCH"
-          git add -A -- ':!.qwen' ':!.kimi-code' ':!.vibe' ':!.goose' ':!.aider*' ':!trae_config.yaml'
+          git add -A -- ':!.qwen' ':!.kimi-code' ':!crush.json' ':!.crush.json' ':!.continue' ':!.openhands' ':!.cline' ':!.vibe' ':!.goose' ':!.aider*' ':!trae_config.yaml'
           if git diff --cached --quiet; then
             echo "Agent neurobil ziadne zmeny, vetva sa nevytvara."
             echo "Agent $AGENT (model $MODEL_ID) neurobil ziadne zmeny." >> "$GITHUB_STEP_SUMMARY"
