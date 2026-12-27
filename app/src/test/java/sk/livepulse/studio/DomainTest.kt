@@ -108,8 +108,11 @@ class DomainTest {
         assertEquals(LiveErrorCode.NOT_LIVE, LiveEventParser.parseError("""{"error":"not_live"}"""))
         assertEquals(LiveErrorCode.RATE_LIMIT, LiveEventParser.parseError("""{"code":"429_rate_limit"}"""))
         assertEquals(LiveErrorCode.SIGNATURE, LiveEventParser.parseError("""{"error":"403_signature"}"""))
-        assertTrue(LiveErrorCode.NETWORK.label.contains("siete"))
-        assertTrue(LiveErrorCode.PRIVATE.label.contains("súkromný"))
+        assertEquals(LiveStatusFormatter.NOT_LIVE, LiveErrorCode.NOT_LIVE.label)
+        assertEquals(LiveStatusFormatter.NOT_LIVE, LiveErrorCode.PRIVATE.label)
+        assertEquals(LiveStatusFormatter.RECONNECTING, LiveErrorCode.NETWORK.label)
+        assertEquals(LiveStatusFormatter.RECONNECTING, LiveErrorCode.CONNECTOR.label)
+        assertEquals(LiveStatusFormatter.RECONNECTING, LiveErrorCode.SIGNATURE.label)
     }
 
     @Test fun approvedGiftSoundsAreUniqueAndDefaultListIsStable() {

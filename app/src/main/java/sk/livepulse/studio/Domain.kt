@@ -71,17 +71,23 @@ object TtsPolicy {
     }
 
     fun cleanForSpeech(raw: String): String? {
-        val withoutParentheses = buildString {
-            var depth = 0
+        val withoutBrackets = buildString {
+            var roundDepth = 0
+            var squareDepth = 0
+            var curlyDepth = 0
             raw.forEach { char ->
                 when {
-                    char == '(' -> depth++
-                    char == ')' && depth > 0 -> depth--
-                    depth == 0 -> append(char)
+                    char == '(' -> roundDepth++
+                    char == ')' && roundDepth > 0 -> roundDepth--
+                    char == '[' -> squareDepth++
+                    char == ']' && squareDepth > 0 -> squareDepth--
+                    char == '{' -> curlyDepth++
+                    char == '}' && curlyDepth > 0 -> curlyDepth--
+                    roundDepth == 0 && squareDepth == 0 && curlyDepth == 0 -> append(char)
                 }
             }
         }
-        val cleaned = withoutParentheses
+        val cleaned = withoutBrackets
             .replace(emojiAndPresentation, " ")
             .replace(Regex("[\\p{So}\\p{Sk}]"), " ")
             .replace(Regex("\\s+"), " ")
@@ -178,20 +184,79 @@ object LiveEventParser {
     }
 }
 
+object TikTokUsernameParser {
+    private val validUsername = Regex("^[A-Za-z0-9._]{2,24}$")
+    private val urlWithHandle = Regex("(?:https?://)?(?:www\\.|m\\.)?tiktok\\.com/@([^/?#\\s]+)", RegexOption.IGNORE_CASE)
+
+    fun parse(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return null
+        val urlMatch = urlWithHandle.find(trimmed)
+        val candidate = if (urlMatch != null) {
+            urlMatch.groupValues[1]
+        } else {
+            trimmed
+                .trimStart('@')
+                .substringBefore('/')
+                .substringBefore('?')
+                .substringBefore('#')
+        }.trim().trimStart('@')
+        if (!validUsername.matches(candidate)) return null
+        return candidate.lowercase(Locale.ROOT)
+    }
+}
+
+object LiveStatusFormatter {
+    const val OFFLINE = "Odpojené"
+    const val CONNECTING = "Pripájam…"
+    const val NOT_LIVE = "Používateľ nie je naživo"
+    const val RECONNECTING = "Spojenie spadlo, skúšam znova"
+    const val INVALID_USERNAME = "Zadaj svoje TikTok meno."
+
+    fun offline(): String = OFFLINE
+    fun connecting(): String = CONNECTING
+    fun notLive(): String = NOT_LIVE
+    fun reconnecting(): String = RECONNECTING
+    fun invalidUsername(): String = INVALID_USERNAME
+
+    fun connected(username: String): String {
+        val clean = TikTokUsernameParser.parse(username) ?: username.trim().trimStart('@')
+        return if (clean.isNotBlank()) "Pripojené na LIVE používateľa $clean" else "Pripojené na LIVE"
+    }
+
+    fun format(state: LiveConnectionState, username: String, message: String?): String {
+        val cleanMessage = message?.trim().orEmpty()
+        return when (state) {
+            LiveConnectionState.OFFLINE -> if (cleanMessage == NOT_LIVE) NOT_LIVE else OFFLINE
+            LiveConnectionState.CONNECTING -> CONNECTING
+            LiveConnectionState.CONNECTED -> connected(username)
+            LiveConnectionState.RECONNECTING -> RECONNECTING
+            LiveConnectionState.ERROR -> when (cleanMessage) {
+                INVALID_USERNAME -> INVALID_USERNAME
+                NOT_LIVE -> NOT_LIVE
+                else -> RECONNECTING
+            }
+        }
+    }
+}
+
 enum class LiveConnectionState(val label: String) {
-    OFFLINE("Odpojené"), CONNECTING("Pripájanie"), CONNECTED("LIVE pripojené"),
-    RECONNECTING("Obnovovanie pripojenia"), ERROR("Chyba")
+    OFFLINE(LiveStatusFormatter.OFFLINE),
+    CONNECTING(LiveStatusFormatter.CONNECTING),
+    CONNECTED("Pripojené na LIVE"),
+    RECONNECTING(LiveStatusFormatter.RECONNECTING),
+    ERROR(LiveStatusFormatter.RECONNECTING)
 }
 
 enum class LiveErrorCode(val label: String) {
-    NOT_LIVE("Pre tento účet práve nebeží LIVE."),
-    PRIVATE("Prenos je súkromný alebo nedostupný."),
-    UNAVAILABLE("Používateľský účet nie je dostupný."),
-    RATE_LIMIT("TikTok alebo konektor ohraničil požiadavky. Skús to znova."),
-    SIGNATURE("Konektor odmietol podpis alebo prístupový kľúč."),
-    NETWORK("Výpadok siete. Skontroluj pripojenie."),
-    CONNECTOR("Konektorový endpoint nie je dostupný alebo má neplatnú odpoveď."),
-    UNKNOWN("Nepodarilo sa nadviazať pripojenie.");
+    NOT_LIVE(LiveStatusFormatter.NOT_LIVE),
+    PRIVATE(LiveStatusFormatter.NOT_LIVE),
+    UNAVAILABLE(LiveStatusFormatter.NOT_LIVE),
+    RATE_LIMIT(LiveStatusFormatter.RECONNECTING),
+    SIGNATURE(LiveStatusFormatter.RECONNECTING),
+    NETWORK(LiveStatusFormatter.RECONNECTING),
+    CONNECTOR(LiveStatusFormatter.RECONNECTING),
+    UNKNOWN(LiveStatusFormatter.RECONNECTING);
 
     companion object {
         fun from(code: String): LiveErrorCode = when {

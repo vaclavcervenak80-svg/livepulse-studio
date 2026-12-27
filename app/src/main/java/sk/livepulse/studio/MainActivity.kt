@@ -18,7 +18,6 @@ class MainActivity : Activity() {
     private val pages = listOf("Domov", "Chat", "Akcie", "Nastavenia")
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var store: PreferenceStore
-    private lateinit var credentials: SecureCredentialStore
     private lateinit var liveConnection: LiveConnection
     private lateinit var data: StudioData
     private lateinit var speech: NativeSpeech
@@ -30,6 +29,9 @@ class MainActivity : Activity() {
     private lateinit var currentContainer: LinearLayout
     private lateinit var statusView: TextView
     private lateinit var liveUsernameInput: EditText
+    private lateinit var liveConnectButton: Button
+    private lateinit var liveDisconnectButton: Button
+    private var lastAnnouncedLiveStatus: String = ""
     private var page = 0
     private var eventFilter: EventType? = null
     private var soundVolume = 70
@@ -43,16 +45,25 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = PreferenceStore(this)
-        credentials = SecureCredentialStore(this)
         data = store.load()
         soundVolume = data.soundVolume
         data.simulatorRunning = false
         liveConnection = LiveConnection(this, ::addEvent) { state, message ->
             runOnUiThread {
+                val formatted = LiveStatusFormatter.format(state, data.liveUsername, message)
                 data.liveState = state
-                data.liveStatusMessage = message ?: ""
+                data.liveStatusMessage = formatted
+                if (state == LiveConnectionState.OFFLINE && formatted == LiveStatusFormatter.NOT_LIVE) {
+                    data.liveEnabled = false
+                }
                 persist()
                 statusView.text = liveStatusText()
+                updateConnectionButtons()
+                if (formatted != lastAnnouncedLiveStatus) {
+                    lastAnnouncedLiveStatus = formatted
+                    statusView.contentDescription = formatted
+                    statusView.announceForAccessibility(formatted)
+                }
                 render()
             }
         }
@@ -73,8 +84,8 @@ class MainActivity : Activity() {
         giftSounds.configure(data.giftSoundVolume, data.giftCooldownSeconds)
         buildShell()
         render()
-        if (data.liveEnabled && data.liveUsername.isNotBlank() && data.liveConfig.connectorUrl.isNotBlank()) {
-            liveConnection.connect(data.liveUsername, data.liveConfig.connectorUrl, credentials.loadApiKey())
+        if (data.liveEnabled && data.liveUsername.isNotBlank()) {
+            liveConnection.connect(data.liveUsername)
         }
     }
 
@@ -115,47 +126,52 @@ class MainActivity : Activity() {
             setBackgroundColor(0xFF123033.toInt())
         }
         liveUsernameInput = EditText(this).apply {
-            hint = "@tvoj_username"
+            hint = "TikTok meno"
             setText(data.liveUsername)
+            isSingleLine = true
             setTextColor(0xFFFFFFFF.toInt())
             setHintTextColor(0xFF91AAA6.toInt())
-            textSize = 17f
-            minHeight = dp(52)
-            contentDescription = "TikTok používateľské meno"
+            textSize = 18f
+            minHeight = dp(56)
+            contentDescription = "TikTok meno"
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    val value = s?.toString()?.trim().orEmpty()
+                    if (value != data.liveUsername) {
+                        data.liveUsername = value
+                        data.liveConfig = data.liveConfig.copy(username = value)
+                        persist()
+                    }
+                }
+            })
         }
         connectCard.addView(liveUsernameInput)
-        val connectRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val connectButton = Button(this).apply {
-            text = "PRIPOJIŤ"
-            minHeight = dp(52)
+        liveConnectButton = Button(this).apply {
+            text = "PRIPOJIŤ NA LIVE"
+            minHeight = dp(64)
+            textSize = 18f
             setTextColor(0xFFFFFFFF.toInt())
             setBackgroundColor(0xFFFF5C69.toInt())
-            contentDescription = "Pripojiť skutočný TikTok LIVE"
-            setOnClickListener {
-                val username = liveUsernameInput.text.toString()
-                data.liveUsername = username.trim()
-                data.liveConfig = data.liveConfig.copy(username = data.liveUsername)
-                data.liveEnabled = data.liveConfig.connectorUrl.isNotBlank()
-                persist()
-                liveConnection.connect(username, data.liveConfig.connectorUrl, credentials.loadApiKey())
-                announce(if (data.liveConfig.connectorUrl.isBlank())
-                    "Najprv nastav konektorový endpoint." else "Pripájanie k TikTok LIVE.")
-            }
+            contentDescription = "Pripojiť na LIVE"
+            setOnClickListener { startLiveConnection() }
         }
-        connectRow.addView(connectButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val disconnectButton = Button(this).apply {
+        connectCard.addView(liveConnectButton, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8)
+        })
+        liveDisconnectButton = Button(this).apply {
             text = "Odpojiť"
             minHeight = dp(52)
+            textSize = 15f
             setTextColor(0xFFBFD1CE.toInt())
-            setOnClickListener {
-                data.liveEnabled = false
-                persist()
-                liveConnection.stop()
-                announce("Pripojenie zastavené")
-            }
+            contentDescription = "Odpojiť od LIVE"
+            setOnClickListener { stopLiveConnection() }
         }
-        connectRow.addView(disconnectButton, LinearLayout.LayoutParams(dp(110), ViewGroup.LayoutParams.WRAP_CONTENT))
-        connectCard.addView(connectRow)
+        connectCard.addView(liveDisconnectButton, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(4)
+        })
+        updateConnectionButtons()
         top.addView(connectCard)
         root.addView(top)
 
@@ -201,15 +217,44 @@ class MainActivity : Activity() {
     }
 
     private fun liveStatusText(): String {
-        val live = when (data.liveState) {
-            LiveConnectionState.CONNECTED -> "LIVE · PRIPOJENÉ"
-            LiveConnectionState.CONNECTING -> "PRIPÁJANIE"
-            LiveConnectionState.RECONNECTING -> "OBNOVUJEM PRIPOJENIE"
-            LiveConnectionState.ERROR -> "CHYBA · ${data.liveStatusMessage}"
-            LiveConnectionState.OFFLINE -> "ODPOJENÉ"
-        }
+        val live = LiveStatusFormatter.format(data.liveState, data.liveUsername, data.liveStatusMessage)
         val simulator = if (data.simulatorRunning) " · TESTOVACÍ SIMULÁTOR BEŽÍ" else ""
         return "$live$simulator"
+    }
+
+    private fun isLiveActive(): Boolean =
+        data.liveState == LiveConnectionState.CONNECTING ||
+            data.liveState == LiveConnectionState.CONNECTED ||
+            data.liveState == LiveConnectionState.RECONNECTING
+
+    private fun updateConnectionButtons() {
+        if (!::liveConnectButton.isInitialized || !::liveDisconnectButton.isInitialized) return
+        val active = isLiveActive()
+        liveDisconnectButton.visibility = if (active) View.VISIBLE else View.GONE
+        liveConnectButton.text = if (active) "Znova pripojiť" else "PRIPOJIŤ NA LIVE"
+        liveConnectButton.contentDescription = if (active) "Znova pripojiť na LIVE" else "Pripojiť na LIVE"
+    }
+
+    private fun startLiveConnection() {
+        val raw = liveUsernameInput.text.toString()
+        val parsed = TikTokUsernameParser.parse(raw)
+        if (parsed == null) {
+            data.liveEnabled = false
+            persist()
+            liveConnection.connect(raw)
+            return
+        }
+        data.liveUsername = parsed
+        data.liveConfig = data.liveConfig.copy(username = parsed)
+        data.liveEnabled = true
+        persist()
+        liveConnection.connect(parsed)
+    }
+
+    private fun stopLiveConnection() {
+        data.liveEnabled = false
+        persist()
+        liveConnection.stop()
     }
 
     private fun actionsPage() {
@@ -254,20 +299,10 @@ class MainActivity : Activity() {
         val count = data.events.size
         card {
             label("TikTok LIVE")
-            label(if (data.liveState == LiveConnectionState.CONNECTED)
-                "LIVE pripojené · ${data.liveUsername.ifBlank { "@" }}"
-                else "Skutočné komentáre vyžadujú nastavený bezpečný konektor.")
+            label(LiveStatusFormatter.format(data.liveState, data.liveUsername, data.liveStatusMessage))
             row {
-                actionButton(if (data.liveState == LiveConnectionState.CONNECTED) "Odpojené" else "Pripojiť") {
-                    if (data.liveState == LiveConnectionState.CONNECTED) {
-                        data.liveEnabled = false
-                        persist()
-                        liveConnection.stop()
-                    } else {
-                        data.liveEnabled = true
-                        persist()
-                        liveConnection.connect(data.liveUsername, data.liveConfig.connectorUrl, credentials.loadApiKey())
-                    }
+                actionButton(if (isLiveActive()) "Odpojiť" else "PRIPOJIŤ NA LIVE") {
+                    if (isLiveActive()) stopLiveConnection() else startLiveConnection()
                 }
             }
         }
@@ -605,35 +640,6 @@ class MainActivity : Activity() {
     private fun settingsPage() {
         heading("Nastavenia")
         card {
-            label("TikTok LIVE konektor")
-            label("Podporovaný je WebSocket endpoint, ktorý poskytuje overené JSON udalosti. Aplikácia nescrapuje a neobchádza ochrany.")
-            val connector = EditText(this@MainActivity).apply {
-                hint = "wss://server.example/live"
-                setText(data.liveConfig.connectorUrl)
-                setTextColor(0xFFFFFFFF.toInt())
-                setHintTextColor(0xFF91AAA6.toInt())
-                contentDescription = "URL konektorového WebSocket endpointu"
-            }
-            currentContainer.addView(connector)
-            val apiKey = EditText(this@MainActivity).apply {
-                hint = "API kľúč konektora (voliteľné)"
-                setText("")
-                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-                setTextColor(0xFFFFFFFF.toInt())
-                setHintTextColor(0xFF91AAA6.toInt())
-                contentDescription = "API kľúč konektora"
-            }
-            currentContainer.addView(apiKey)
-            actionButton("Uložiť nastavenie konektora") {
-                val url = connector.text.toString().trim()
-                data.liveConfig = data.liveConfig.copy(connectorUrl = url)
-                credentials.saveApiKey(apiKey.text.toString().trim())
-                persist()
-                announce("Nastavenie konektora uložené")
-            }
-            label("API kľúč je šifrovane uložený v Android Keystore. Kľúč sa nezobrazuje ani sa neukladá do zdrojového kódu.")
-        }
-        card {
             label("Jazyk")
             label("Rozhranie je dostupné v slovenčine.")
             label("Režim čítania")
@@ -677,9 +683,8 @@ class MainActivity : Activity() {
         }
         card {
             label("O aplikácii")
-            label("LivePulse Studio · verzia 1.1.0")
+            label("LivePulse Studio · verzia 1.1.2")
             label("Natívna Android aplikácia pre LIVE chat, pravidlá, udalosti, bodový systém, TTS a simulátor.")
-            label("Skutočné pripojenie vyžaduje vlastný autorizovaný konektor; CI ho nemôže overiť.")
         }
     }
 
