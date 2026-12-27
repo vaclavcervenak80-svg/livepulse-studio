@@ -44,6 +44,7 @@ on:
           - crush
           - continue
           - cline
+          - gemini-cli
       model:
         description: "Bezplatny model. bez-kluca = hned; NVIDIA/OpenRouter = treba bezplatny secret"
         required: true
@@ -57,6 +58,7 @@ on:
           - kimi-k3.1-pro-nvidia-vyzaduje-NVIDIA_API_KEY
           - minimax-m3.1-flash-nvidia-vyzaduje-NVIDIA_API_KEY
           - qwen3-coder-free-openrouter-vyzaduje-OPENROUTER_API_KEY
+          - gemini-2.5-flash-free-vyzaduje-GEMINI_API_KEY
 
 permissions:
   contents: write
@@ -64,7 +66,7 @@ permissions:
 jobs:
   agent:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: ${{ inputs.agent == 'gemini-cli' && 330 || 90 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,8 +83,11 @@ jobs:
           MODEL_CHOICE: ${{ inputs.model }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          AGENT: ${{ inputs.agent }}
         run: |
           set -eu
+          if [ "$AGENT" = "gemini-cli" ]; then MODEL_CHOICE="gemini-2.5-flash-free-vyzaduje-GEMINI_API_KEY"; fi
           case "$MODEL_CHOICE" in
             deepseek-v4.1-flash-free-opencode-bez-kluca)
               BASE_URL="https://opencode.ai/inference/openai/v1"; MODEL_ID="deepseek-v4.1-flash-free"; API_KEY="public"; PROVIDER_ID="opencode" ;;
@@ -98,8 +103,13 @@ jobs:
               BASE_URL="https://integrate.api.nvidia.com/v1"; MODEL_ID="minimaxai/minimax-m3.1-flash"; API_KEY="$NVIDIA_API_KEY"; PROVIDER_ID="nvidia" ;;
             qwen3-coder-free-openrouter-*)
               BASE_URL="https://openrouter.ai/api/v1"; MODEL_ID="qwen/qwen3-coder:free"; API_KEY="$OPENROUTER_API_KEY"; PROVIDER_ID="openrouter" ;;
+            gemini-2.5-flash-free-*)
+
+              BASE_URL="https://generativelanguage.googleapis.com/v1beta"; MODEL_ID="gemini-2.5-flash"; API_KEY="$GEMINI_API_KEY"; PROVIDER_ID="google-gemini" ;;
+
             *) echo "::error::Neznamy model: $MODEL_CHOICE"; exit 1 ;;
           esac
+          if [ "$AGENT" = "gemini-cli" ] && [ -z "$API_KEY" ]; then echo "::error::CHYBA: Chyba secret GEMINI_API_KEY. Google Gemini agent nemoze bezat bez bezplatneho kluca. Pridaj svoj bezplatny Gemini kluc z Google AI Studio do Settings > Secrets and variables > Actions ako GEMINI_API_KEY a spust workflow znova. Kluc nikdy neposielaj do chatu."; exit 1; fi
           if [ -z "$API_KEY" ]; then
             echo "::error::Chyba bezplatny kluc pre zvoleny model. Pridaj secret NVIDIA_API_KEY (bezplatne na build.nvidia.com) alebo OPENROUTER_API_KEY do Settings Secrets Actions, alebo vyber model bez-kluca. Plateny kluc nekupuj."
             exit 1
@@ -193,6 +203,18 @@ jobs:
               npm install -g cline
               cline auth --provider openai-compatible --apikey "$API_KEY" --modelid "$MODEL_ID" --baseurl "$BASE_URL"
               cline --yolo "$PROMPT" ;;
+            gemini-cli)
+
+              npm install -g @google/gemini-cli
+
+              export GEMINI_API_KEY="$API_KEY"
+
+              export GEMINI_CLI_TRUST_WORKSPACE=true
+
+              echo "Google Gemini agent startuje: model $MODEL_ID, dlhy beh az 330 minut."
+
+              gemini --model "$MODEL_ID" --approval-mode yolo --prompt "$PROMPT" ;;
+
             *) echo "::error::Neznamy agent: $AGENT"; exit 1 ;;
           esac
       - name: Uloz zmeny do novej vetvy (nikdy nemerguj)
@@ -205,7 +227,7 @@ jobs:
           git config user.email "actions@github.com"
           BRANCH="zahranicny/${AGENT}-${{ github.run_id }}"
           git checkout -b "$BRANCH"
-          git add -A -- ':!.qwen' ':!.kimi-code' ':!crush.json' ':!.crush.json' ':!.continue' ':!.openhands' ':!.cline' ':!.vibe' ':!.goose' ':!.aider*' ':!trae_config.yaml'
+          git add -A -- ':!.qwen' ':!.kimi-code' ':!crush.json' ':!.crush.json' ':!.continue' ':!.openhands' ':!.cline' ':!.gemini' ':!.vibe' ':!.goose' ':!.aider*' ':!trae_config.yaml'
           if git diff --cached --quiet; then
             echo "Agent neurobil ziadne zmeny, vetva sa nevytvara."
             echo "Agent $AGENT (model $MODEL_ID) neurobil ziadne zmeny." >> "$GITHUB_STEP_SUMMARY"
