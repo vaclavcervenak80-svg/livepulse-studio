@@ -5,6 +5,9 @@ import android.content.pm.PackageManager
 import android.database.Cursor
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.database.ContentObserver
 import android.provider.MediaStore
 import android.graphics.Color
 import android.view.Gravity
@@ -29,6 +32,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var nowPlaying: TextView
     private lateinit var playPause: Button
     private var currentIndex = -1
+    private var mediaObserver: ContentObserver? = null
+    private val refreshHandler = Handler(Looper.getMainLooper())
+    private val refreshTask = Runnable { if (hasAudioPermission()) loadSongs() }
     private val permissionRequest = 41
 
     private val purple = Color.rgb(143, 92, 255)
@@ -57,6 +63,10 @@ class MainActivity : ComponentActivity() {
             contentDescription = "Môj prehrávač 2026"
         }
         root.addView(title)
+
+        val refresh = makeButton("Obnoviť hudbu") { requestAudioPermission() }
+        val refreshParams = LinearLayout.LayoutParams(-1, 52).apply { setMargins(0, 10, 0, 12) }
+        root.addView(refresh, refreshParams)
 
         val subtitle = TextView(this).apply {
             text = "Tvoja hudba. Tvoj rytmus."
@@ -116,10 +126,16 @@ class MainActivity : ComponentActivity() {
         setOnClickListener { action() }
     }
 
+    private fun hasAudioPermission(): Boolean {
+        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
+                         else Manifest.permission.READ_EXTERNAL_STORAGE
+        return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+    }
+
     private fun requestAudioPermission() {
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
                          else Manifest.permission.READ_EXTERNAL_STORAGE
-        if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
+        if (hasAudioPermission()) {
             loadSongs()
         } else {
             ActivityCompat.requestPermissions(this, arrayOf(permission), permissionRequest)
@@ -136,6 +152,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadSongs() {
+        if (!hasAudioPermission()) return
         songs.clear()
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
@@ -158,6 +175,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         renderSongs()
+        nowPlaying.text = if (songs.isEmpty()) "Knižnica je prázdna – pridaj hudbu do telefónu." else "V knižnici je ${songs.size} skladieb. Vyber si, čo si vypočuješ."
     }
 
     private fun renderSongs() {
@@ -226,6 +244,27 @@ class MainActivity : ComponentActivity() {
 
     private fun nextSong() {
         if (songs.isNotEmpty()) playSong(if (currentIndex >= songs.lastIndex) 0 else currentIndex + 1)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (mediaObserver == null) {
+            mediaObserver = object : ContentObserver(refreshHandler) {
+                override fun onChange(selfChange: Boolean) {
+                    refreshHandler.removeCallbacks(refreshTask)
+                    refreshHandler.postDelayed(refreshTask, 700)
+                }
+            }
+            contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObserver!!)
+        }
+        if (hasAudioPermission()) loadSongs()
+    }
+
+    override fun onStop() {
+        mediaObserver?.let { contentResolver.unregisterContentObserver(it) }
+        mediaObserver = null
+        refreshHandler.removeCallbacks(refreshTask)
+        super.onStop()
     }
 
     override fun onDestroy() {
