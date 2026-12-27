@@ -24,23 +24,62 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Decode signing keystore
+        shell: bash
+        env:
+          LIVE_PULSE_KEYSTORE_BASE64: ${{ secrets.LIVE_PULSE_KEYSTORE_BASE64 }}
+          LIVE_PULSE_KEYSTORE_PASSWORD: ${{ secrets.LIVE_PULSE_KEYSTORE_PASSWORD }}
+          LIVE_PULSE_KEY_ALIAS: ${{ secrets.LIVE_PULSE_KEY_ALIAS }}
+          LIVE_PULSE_KEY_PASSWORD: ${{ secrets.LIVE_PULSE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -n "${LIVE_PULSE_KEYSTORE_BASE64:-}" ] || missing+=("LIVE_PULSE_KEYSTORE_BASE64")
+          [ -n "${LIVE_PULSE_KEYSTORE_PASSWORD:-}" ] || missing+=("LIVE_PULSE_KEYSTORE_PASSWORD")
+          [ -n "${LIVE_PULSE_KEY_ALIAS:-}" ] || missing+=("LIVE_PULSE_KEY_ALIAS")
+          [ -n "${LIVE_PULSE_KEY_PASSWORD:-}" ] || missing+=("LIVE_PULSE_KEY_PASSWORD")
+          if [ "${#missing[@]}" -ne 0 ]; then
+            echo "::error::Missing required GitHub Actions signing secret(s): ${missing[*]}"
+            exit 1
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/livepulse-signing.p12"
+          umask 077
+          printf '%s' "$LIVE_PULSE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          echo "LIVE_PULSE_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
       - name: Run unit tests and assemble debug APK
+        env:
+          LIVE_PULSE_KEYSTORE_PASSWORD: ${{ secrets.LIVE_PULSE_KEYSTORE_PASSWORD }}
+          LIVE_PULSE_KEY_ALIAS: ${{ secrets.LIVE_PULSE_KEY_ALIAS }}
+          LIVE_PULSE_KEY_PASSWORD: ${{ secrets.LIVE_PULSE_KEY_PASSWORD }}
         run: ./gradlew testDebugUnitTest assembleDebug
 
-      - name: Verify APK package and version
+      - name: Verify APK package, version, and signature
         shell: bash
         run: |
+          set -euo pipefail
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -f "$APK"
-          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
-          BADGING=$("$AAPT" dump badging "$APK")
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          BADGING=$("$BUILD_TOOLS/aapt" dump badging "$APK")
           echo "$BADGING" | grep -F "package: name='sk.livepulse.studio'"
-          echo "$BADGING" | grep -F "versionCode='2'"
-          echo "$BADGING" | grep -F "versionName='1.1.0'"
-          sha256sum "$APK" | tee app/build/outputs/apk/debug/app-debug.apk.sha256
+          echo "$BADGING" | grep -F "versionCode='3'"
+          echo "$BADGING" | grep -F "versionName='1.1.1'"
+          SIGN_INFO=$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK")
+          echo "$SIGN_INFO"
+          CERT_SHA256=$(echo "$SIGN_INFO" | awk '/Signer #1 certificate SHA-256 digest:/{print $NF}')
+          test -n "$CERT_SHA256"
+          APK_SIZE=$(stat -c%s "$APK")
+          APK_SHA256=$(sha256sum "$APK" | cut -d' ' -f1)
+          echo "$APK_SHA256  $APK" > app/build/outputs/apk/debug/app-debug.apk.sha256
+          echo "APK size (bytes): $APK_SIZE"
+          echo "APK SHA-256: $APK_SHA256"
           echo "## APK" >> "$GITHUB_STEP_SUMMARY"
           echo "Artifact: \`livepulse-studio-debug-apk\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "SHA-256: \`$(cut -d' ' -f1 app/build/outputs/apk/debug/app-debug.apk.sha256)\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Size (bytes): \`$APK_SIZE\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "SHA-256: \`$APK_SHA256\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Signing cert SHA-256: \`$CERT_SHA256\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -49,3 +88,8 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Clean up temporary signing keystore
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/livepulse-signing.p12"
