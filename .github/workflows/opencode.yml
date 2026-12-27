@@ -69,6 +69,14 @@ jobs:
           }
           JSON
 
+      - name: Zaznamenať základný commit a nastaviť git
+        id: base
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Spustiť OpenCode
         shell: bash
         env:
@@ -77,21 +85,24 @@ jobs:
         run: |
           opencode run --model "${{ inputs.model }}" "$ULOHA
 
-          Dôležité pokyny: Pracuj len na Android aplikácii. Používaj slovenský TalkBack / slovenské prístupné popisy. Nepoškoď existujúce prostredie ani existujúci kód mimo úlohy. Zachovaj balík sk.livepulse.studio a pevné podpisovanie (fixed signing). Ak je to možné, spusti unit testy a assembleDebug."
+          Dôležité pokyny: Pracuj len na Android aplikácii. Používaj slovenský TalkBack / slovenské prístupné popisy. Nepoškod existujúce prostredie ani existujúci kód mimo úlohy. Zachovaj balík sk.livepulse.studio a pevné podpisovanie (fixed signing). Ak je to možné, spusti unit testy a assembleDebug."
 
       - name: Uložiť zmeny do novej vetvy
         shell: bash
+        env:
+          BASE_SHA: ${{ steps.base.outputs.sha }}
         run: |
-          if [ -z "$(git status --porcelain)" ]; then
-            echo "OpenCode neurobil žiadne zmeny."
-            exit 0
-          fi
           BRANCH="opencode/${{ github.run_id }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$BRANCH"
-          git add -A
-          git commit -m "OpenCode: zmeny z úlohy ${{ github.run_id }}"
-          git push origin "$BRANCH"
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git commit -m "OpenCode: zmeny z úlohy ${{ github.run_id }}"
+          fi
+          if [ "$(git rev-parse HEAD)" = "$BASE_SHA" ]; then
+            echo "OpenCode neurobil žiadne zmeny."
+            exit 0
+          fi
+          git push origin HEAD:refs/heads/opencode/${{ github.run_id }}
           echo "Nová vetva: $BRANCH"
           echo "Nová vetva: $BRANCH" >> "$GITHUB_STEP_SUMMARY"
