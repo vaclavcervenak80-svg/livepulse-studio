@@ -1,0 +1,187 @@
+# Zahranicni bezplatni builder agenti. Len rucne spustenie, nikdy nemerguje.
+# Sakana Code (Japonsko) tu ZAMERNE nie je: v EU sa neponuka a model je plateny.
+# Modely bez kluca idu cez verejny OpenCode free endpoint (kluc public nie je secret).
+# Modely NVIDIA vyzaduju bezplatny secret NVIDIA_API_KEY (build.nvidia.com).
+# Qwen3-Coder free cez OpenRouter vyzaduje OPENROUTER_API_KEY a endpoint moze byt
+# docasne nedostupny (overene 2026-12-27) - vtedy beh jasne zlyha.
+# Ziadne platene kluce ani secrety sa necommituju.
+name: Zahranicni agenti (bezplatni)
+
+on:
+  workflow_dispatch:
+    inputs:
+      uloha:
+        description: "Uloha pre agenta (po slovensky)"
+        required: true
+        type: string
+      vetva:
+        description: "Vychodiskova vetva"
+        required: true
+        default: main
+        type: string
+      agent:
+        description: "Agent: qwen-code=Alibaba Cina, trae-agent=ByteDance, kimi-code=Moonshot, mistral-vibe=Francuzsko, goose=Block, aider"
+        required: true
+        default: qwen-code
+        type: choice
+        options:
+          - qwen-code
+          - trae-agent
+          - kimi-code
+          - mistral-vibe
+          - goose
+          - aider
+      model:
+        description: "Bezplatny model. bez-kluca = hned; NVIDIA/OpenRouter = treba bezplatny secret"
+        required: true
+        default: deepseek-v4.1-flash-free-opencode-bez-kluca
+        type: choice
+        options:
+          - deepseek-v4.1-flash-free-opencode-bez-kluca
+          - glm-5.3-flash-free-opencode-bez-kluca
+          - minimax-m3.1-flash-free-opencode-bez-kluca
+          - glm-5.3-flash-nvidia-vyzaduje-NVIDIA_API_KEY
+          - kimi-k3.1-pro-nvidia-vyzaduje-NVIDIA_API_KEY
+          - minimax-m3.1-flash-nvidia-vyzaduje-NVIDIA_API_KEY
+          - qwen3-coder-free-openrouter-vyzaduje-OPENROUTER_API_KEY
+
+permissions:
+  contents: write
+
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.vetva }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Vyber bezplatnu trasu modelu
+        env:
+          MODEL_CHOICE: ${{ inputs.model }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          set -eu
+          case "$MODEL_CHOICE" in
+            deepseek-v4.1-flash-free-opencode-bez-kluca)
+              BASE_URL="https://opencode.ai/inference/openai/v1"; MODEL_ID="deepseek-v4.1-flash-free"; API_KEY="public"; PROVIDER_ID="opencode" ;;
+            glm-5.3-flash-free-opencode-bez-kluca)
+              BASE_URL="https://opencode.ai/inference/openai/v1"; MODEL_ID="glm-5.3-flash-free"; API_KEY="public"; PROVIDER_ID="opencode" ;;
+            minimax-m3.1-flash-free-opencode-bez-kluca)
+              BASE_URL="https://opencode.ai/inference/openai/v1"; MODEL_ID="minimax-m3.1-flash-free"; API_KEY="public"; PROVIDER_ID="opencode" ;;
+            glm-5.3-flash-nvidia-*)
+              BASE_URL="https://integrate.api.nvidia.com/v1"; MODEL_ID="z-ai/glm-5.3-flash"; API_KEY="$NVIDIA_API_KEY"; PROVIDER_ID="nvidia" ;;
+            kimi-k3.1-pro-nvidia-*)
+              BASE_URL="https://integrate.api.nvidia.com/v1"; MODEL_ID="moonshotai/kimi-k3.1-pro"; API_KEY="$NVIDIA_API_KEY"; PROVIDER_ID="nvidia" ;;
+            minimax-m3.1-flash-nvidia-*)
+              BASE_URL="https://integrate.api.nvidia.com/v1"; MODEL_ID="minimaxai/minimax-m3.1-flash"; API_KEY="$NVIDIA_API_KEY"; PROVIDER_ID="nvidia" ;;
+            qwen3-coder-free-openrouter-*)
+              BASE_URL="https://openrouter.ai/api/v1"; MODEL_ID="qwen/qwen3-coder:free"; API_KEY="$OPENROUTER_API_KEY"; PROVIDER_ID="openrouter" ;;
+            *) echo "::error::Neznamy model: $MODEL_CHOICE"; exit 1 ;;
+          esac
+          if [ -z "$API_KEY" ]; then
+            echo "::error::Chyba bezplatny kluc pre zvoleny model. Pridaj secret NVIDIA_API_KEY (bezplatne na build.nvidia.com) alebo OPENROUTER_API_KEY do Settings Secrets Actions, alebo vyber model bez-kluca. Plateny kluc nekupuj."
+            exit 1
+          fi
+          echo "::add-mask::$API_KEY"
+          {
+            echo "BASE_URL=$BASE_URL"
+            echo "MODEL_ID=$MODEL_ID"
+            echo "PROVIDER_ID=$PROVIDER_ID"
+            echo "API_KEY=$API_KEY"
+          } >> "$GITHUB_ENV"
+          echo "Agent: ${{ inputs.agent }} model: $MODEL_ID endpoint: $BASE_URL"
+      - name: Priprav prompt s TalkBack pravidlami
+        env:
+          ULOHA: ${{ inputs.uloha }}
+        run: |
+          cat > /tmp/prompt.txt <<EOF
+          Pracujes v repozitari livepulse-studio. Uloha: $ULOHA
+          PRAVIDLA (TalkBack / pristupnost, povinne):
+          - Odpovedaj a pis komentare po slovensky, strucne a jasne.
+          - Kazdy interaktivny prvok musi mat slovensky contentDescription alebo text citatelny TalkBackom; ziadne prazdne ani anglicke popisy.
+          - Dodrz poradie citania, dostatocne velke dotykove ciele a kontrast; neblokuj fokus.
+          - Nemen existujuce funkcie bez dovodu, necommituj secrety ani kluce.
+          - Na konci strucne zhrn po slovensky, co si zmenil a ako to overit.
+          EOF
+          cat /tmp/prompt.txt
+      - name: Nainstaluj a spusti zvoleneho agenta
+        env:
+          AGENT: ${{ inputs.agent }}
+        run: |
+          set -eu
+          PROMPT="$(cat /tmp/prompt.txt)"
+          export OPENAI_API_KEY="$API_KEY"
+          export OPENAI_BASE_URL="$BASE_URL"
+          export OPENAI_API_BASE="$BASE_URL"
+          export OPENAI_MODEL="$MODEL_ID"
+          case "$AGENT" in
+            qwen-code)
+              npm install -g @qwen-code/qwen-code
+              qwen -p "$PROMPT" --yolo
+              ;;
+            trae-agent)
+              pip install uv
+              git clone --depth 1 https://github.com/bytedance/trae-agent /tmp/trae-agent
+              printf 'agents:\n  trae_agent:\n    enable_lakeview: false\n    model: openai\n    max_steps: 200\nmodel_providers:\n  openai:\n    api_key: "%s"\n    base_url: "%s"\n    model: "%s"\n    max_retries: 3\n' "$API_KEY" "$BASE_URL" "$MODEL_ID" > /tmp/trae_config.yaml
+              cd /tmp/trae-agent && uv sync --all-extras
+              uv run trae-cli run "$PROMPT" --working-dir "$GITHUB_WORKSPACE" --config-file /tmp/trae_config.yaml --must-patch
+              ;;
+            kimi-code)
+              npm install -g @moonshot-ai/kimi-code
+              kimi provider catalog add "$PROVIDER_ID" --api-key "$API_KEY" --default-model "$MODEL_ID" || {
+                echo "::error::Kimi Code sa nepodarilo napojit na bezplatny model. Bez vlastneho prihlasenia v CI nemusi fungovat; skus model NVIDIA alebo ineho agenta."
+                exit 1
+              }
+              kimi -p "$PROMPT" --yolo
+              ;;
+            mistral-vibe)
+              pip install uv
+              uv tool install mistral-vibe
+              export PATH="$HOME/.local/bin:$PATH"
+              mkdir -p "$HOME/.vibe"
+              printf 'active_model = "zahranicny"\n[[providers]]\nname = "zahranicny"\napi_base = "%s"\napi_key_env_var = "API_KEY"\n[[models]]\nname = "%s"\nprovider = "zahranicny"\nalias = "zahranicny"\n' "$BASE_URL" "$MODEL_ID" > "$HOME/.vibe/config.toml"
+              vibe --prompt "$PROMPT" --auto-approve
+              ;;
+            goose)
+              curl -fsSL https://github.com/block/goose/releases/download/stable/download_cli.sh -o /tmp/goose.sh
+              CONFIGURE=false bash /tmp/goose.sh
+              export PATH="$HOME/.local/bin:$PATH"
+              export GOOSE_PROVIDER=openai GOOSE_MODEL="$MODEL_ID" GOOSE_MODE=auto
+              export OPENAI_HOST="$(echo "$BASE_URL" | sed -E 's#(https?://[^/]+).*#\1#')"
+              export OPENAI_BASE_PATH="$(echo "$BASE_URL" | sed -E 's#https?://[^/]+/?##')/chat/completions"
+              goose run --no-session --text "$PROMPT"
+              ;;
+            aider)
+              pip install aider-chat
+              aider --model "openai/$MODEL_ID" --message "$PROMPT" --yes-always --no-auto-commits --map-tokens 4096
+              ;;
+            *) echo "::error::Neznamy agent: $AGENT"; exit 1 ;;
+          esac
+      - name: Uloz zmeny do novej vetvy (nikdy nemerguj)
+        if: success()
+        env:
+          AGENT: ${{ inputs.agent }}
+        run: |
+          set -eu
+          git config user.name "zahranicny-agent"
+          git config user.email "actions@github.com"
+          BRANCH="zahranicny/${AGENT}-${{ github.run_id }}"
+          git checkout -b "$BRANCH"
+          git add -A -- ':!.qwen' ':!.kimi-code' ':!.vibe' ':!.goose' ':!.aider*' ':!trae_config.yaml'
+          if git diff --cached --quiet; then
+            echo "Agent neurobil ziadne zmeny, vetva sa nevytvara."
+            echo "Agent $AGENT (model $MODEL_ID) neurobil ziadne zmeny." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git commit -m "Zahranicny agent $AGENT ($MODEL_ID): ${{ inputs.uloha }}"
+          git push origin "$BRANCH"
+          echo "Zmeny su vo vetve $BRANCH. Skontroluj a merguj rucne, workflow nikdy nemerguje." >> "$GITHUB_STEP_SUMMARY"
