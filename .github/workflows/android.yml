@@ -64,8 +64,8 @@ jobs:
           BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
           BADGING=$("$BUILD_TOOLS/aapt" dump badging "$APK")
           echo "$BADGING" | grep -F "package: name='sk.livepulse.studio'"
-          echo "$BADGING" | grep -F "versionCode='6'"
-          echo "$BADGING" | grep -F "versionName='1.1.4'"
+          echo "$BADGING" | grep -F "versionCode='7'"
+          echo "$BADGING" | grep -F "versionName='1.1.5'"
           SIGN_INFO=$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK")
           echo "$SIGN_INFO"
           CERT_SHA256=$(echo "$SIGN_INFO" | awk '/Signer #1 certificate SHA-256 digest:/{print $NF}')
