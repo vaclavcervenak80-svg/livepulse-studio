@@ -6,11 +6,15 @@ import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.zip.GZIPOutputStream
 
+/**
+ * Unit tests for username parsing, protobuf codec and room resolution.
+ */
 class TikTokLiveConnectionTest {
     private val settings = TtsSettings(giftThreshold = 100)
 
     // --- Username parsing ---
 
+    /** Verifies the parsesPlainAndAtPrefixedUsernames scenario. */
     @Test fun parsesPlainAndAtPrefixedUsernames() {
         assertEquals("vaclav_sk", TikTokUsernameParser.parse("vaclav_sk"))
         assertEquals("vaclav_sk", TikTokUsernameParser.parse("@vaclav_sk"))
@@ -18,6 +22,7 @@ class TikTokLiveConnectionTest {
         assertEquals("creator123", TikTokUsernameParser.parse("@@creator123"))
     }
 
+    /** Verifies the parsesTikTokProfileAndLiveUrls scenario. */
     @Test fun parsesTikTokProfileAndLiveUrls() {
         assertEquals("mojkanal", TikTokUsernameParser.parse("https://www.tiktok.com/@mojkanal"))
         assertEquals("mojkanal", TikTokUsernameParser.parse("https://www.tiktok.com/@mojkanal/live"))
@@ -26,6 +31,7 @@ class TikTokLiveConnectionTest {
         assertEquals("mojkanal", TikTokUsernameParser.parse("@mojkanal/live?foo=bar"))
     }
 
+    /** Verifies the rejectsBlankAndInvalidUsernames scenario. */
     @Test fun rejectsBlankAndInvalidUsernames() {
         assertNull(TikTokUsernameParser.parse(""))
         assertNull(TikTokUsernameParser.parse("   "))
@@ -38,6 +44,7 @@ class TikTokLiveConnectionTest {
 
     // --- Connection state messages ---
 
+    /** Verifies the formatsClearSlovakTalkBackStatuses scenario. */
     @Test fun formatsClearSlovakTalkBackStatuses() {
         assertEquals("Odpojené", LiveStatusFormatter.format(LiveConnectionState.OFFLINE, "vaclav", null))
         assertEquals("Pripájam…", LiveStatusFormatter.format(LiveConnectionState.CONNECTING, "vaclav", null))
@@ -63,6 +70,7 @@ class TikTokLiveConnectionTest {
         )
     }
 
+    /** Verifies the neverExposesTechnicalTermsInUserFacingLabels scenario. */
     @Test fun neverExposesTechnicalTermsInUserFacingLabels() {
         val forbidden = listOf("konektor", "connector", "kľúč", "key", "token", "api", "podpis", "sign", "websocket", "euler", "endpoint", "http")
         val allLabels = LiveConnectionState.entries.map { it.label } +
@@ -85,6 +93,7 @@ class TikTokLiveConnectionTest {
 
     // --- Comment filtering ---
 
+    /** Verifies the filtersEmojiAllBracketTypesSymbolsAndSpam scenario. */
     @Test fun filtersEmojiAllBracketTypesSymbolsAndSpam() {
         val event = PulseEvent(
             id = 1L,
@@ -107,6 +116,7 @@ class TikTokLiveConnectionTest {
 
     // --- Protobuf codec & TikTok event decoding ---
 
+    /** Verifies the buildsHeartbeatEnterRoomAndAckFrames scenario. */
     @Test fun buildsHeartbeatEnterRoomAndAckFrames() {
         val hb = TikTokProtoCodec.decodePushFrame(TikTokProtoCodec.buildHeartbeat("7456789012345678901"))
         assertEquals("hb", hb.payloadType)
@@ -124,6 +134,7 @@ class TikTokLiveConnectionTest {
         assertArrayEquals(byteArrayOf(1, 2, 3), ack.payload)
     }
 
+    /** Verifies the decodesGzippedChatFollowShareLikeGiftAndLiveEndedFrames scenario. */
     @Test fun decodesGzippedChatFollowShareLikeGiftAndLiveEndedFrames() {
         val userBytes = TikTokProtoCodec.encode {
             writeString(3, "Jana SK")
@@ -218,13 +229,14 @@ class TikTokLiveConnectionTest {
         assertEquals("Rose", events[4].giftName)
         assertEquals(3, events[4].comboCount)
         assertEquals(300, events[4].amount)
-        assertEquals(GiftSoundId.ROSE, GiftSoundPolicy.resolve(GiftSoundCatalog.defaults, events[4].giftId, events[4].giftName))
+        assertEquals(GiftSoundId.RUZICKA, GiftSoundPolicy.resolve(GiftSoundCatalog.defaults, events[4].giftId, events[4].giftName))
 
         assertTrue(decoded.messages.any { it === TikTokProtoCodec.DecodedMessage.LiveEnded })
     }
 
     // --- Room resolution, ttwid cookie & WSS URL ---
 
+    /** Verifies the parsesApiLiveRoomResponses scenario. */
     @Test fun parsesApiLiveRoomResponses() {
         val online = TikTokWebcastClient.parseApiLiveRoomJson(
             """{"statusCode":0,"data":{"user":{"id":"123","roomId":"987654321","status":2},"liveRoom":{"status":2}}}""",
@@ -252,6 +264,7 @@ class TikTokLiveConnectionTest {
         )
     }
 
+    /** Verifies the parsesSigiHtmlLiveAndProfileFallbacks scenario. */
     @Test fun parsesSigiHtmlLiveAndProfileFallbacks() {
         val liveHtml = """
             <html><head></head><body>
@@ -262,6 +275,35 @@ class TikTokLiveConnectionTest {
         val liveRes = TikTokWebcastClient.parseSigiHtml(liveHtml, ttwid = "cookie1", routeName = "html-live")
         assertTrue(liveRes is TikTokWebcastClient.RoomResolution.Online)
         assertEquals("222333", (liveRes as TikTokWebcastClient.RoomResolution.Online).roomId)
+
+        val offlineLiveDetail = """
+            <html><body><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+            {"__DEFAULT_SCOPE__":{"webapp.live-detail":{"statusCode":10222}}}
+            </script></body></html>
+        """.trimIndent()
+        assertEquals(
+            TikTokWebcastClient.RoomResolution.NotLive,
+            TikTokWebcastClient.parseSigiHtml(offlineLiveDetail, routeName = "html-live")
+        )
+
+        val liveStatusWithRoom = """
+            <html><body><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+            {"__DEFAULT_SCOPE__":{"webapp.live-detail":{"statusCode":5,"liveRoomUserInfo":{"user":{"id":"12","roomId":"444555"},"liveRoom":{"status":2}}}}}
+            </script></body></html>
+        """.trimIndent()
+        val tolerant = TikTokWebcastClient.parseSigiHtml(liveStatusWithRoom, routeName = "html-live")
+        assertTrue(tolerant is TikTokWebcastClient.RoomResolution.Online)
+        assertEquals("444555", (tolerant as TikTokWebcastClient.RoomResolution.Online).roomId)
+
+        val unknownLiveUser = """
+            <html><body><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+            {"__DEFAULT_SCOPE__":{"webapp.live-detail":{"statusCode":19881007}}}
+            </script></body></html>
+        """.trimIndent()
+        assertEquals(
+            TikTokWebcastClient.RoomResolution.UserNotFound,
+            TikTokWebcastClient.parseSigiHtml(unknownLiveUser, routeName = "html-live")
+        )
 
         val offlineHtml = """
             <html><body><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
@@ -280,6 +322,7 @@ class TikTokLiveConnectionTest {
         )
     }
 
+    /** Verifies the extractsTtwidAndBuildsLocaleSafeWssUrl scenario. */
     @Test fun extractsTtwidAndBuildsLocaleSafeWssUrl() {
         val ttwid = TikTokWebcastClient.extractTtwidFromHeaders(
             listOf(

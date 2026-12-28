@@ -1,92 +1,145 @@
 package sk.livepulse.studio
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.*
+import android.view.inputmethod.EditorInfo
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.random.Random
 
+private const val TEXT_CANCEL = "Zrušiť"
+private const val TEXT_CONNECT_UPPER = "PRIPOJIŤ NA LIVE"
+private const val TEXT_CONNECT = "Pripojiť na LIVE"
+
+/**
+ * Main Android activity hosting the LivePulse Studio UI, pages and dialogs.
+ */
 class MainActivity : Activity() {
+    private enum class ActionSection(val title: String, val subtitle: String) {
+        RULES("Pravidlá", "Automatizácie udalostí"),
+        SOUNDS("Zvuky", "Tóny udalostí a darčekov"),
+        TTS("TTS", "Slovenský hlas a čítanie"),
+        GOALS("Ciele", "Ciele komunity"),
+        SCORES("Body", "Rebríček komunity")
+    }
+
     private val pages = listOf("Domov", "Chat", "Akcie", "Nastavenia")
-    private val handler = Handler(Looper.getMainLooper())
-    private lateinit var store: PreferenceStore
-    private lateinit var liveConnection: LiveConnection
-    private lateinit var data: StudioData
-    private lateinit var speech: NativeSpeech
-    private lateinit var sounds: PulseSounds
-    private lateinit var giftSounds: GiftSoundPlayer
-    private val giftDeduplicator = GiftMessageDeduplicator()
-    private lateinit var eventSource: EventSource
+    private val navButtons = mutableListOf<Button>()
+    private lateinit var session: StudioSession
+    private val data: StudioData
+        get() = session.data
     private lateinit var pageBody: LinearLayout
     private lateinit var currentContainer: LinearLayout
     private lateinit var statusView: TextView
     private lateinit var liveUsernameInput: EditText
     private lateinit var liveConnectButton: Button
     private lateinit var liveDisconnectButton: Button
-    private var lastAnnouncedLiveStatus: String = ""
+    private var lastAnnouncedLiveStatus = ""
+    private var listenerRegistered = false
     private var page = 0
+    private var actionSection: ActionSection? = null
     private var eventFilter: EventType? = null
-    private var soundVolume = 70
-    private var lastQueuedTts: String? = null
-    private val users = listOf("Miro", "Eva", "Nina", "Tomáš", "Lukáš", "Zuzana")
-    private val sampleComments = listOf(
-        "Ahoj, super prenos!", "Ako sa dnes máš?", "Toto je výborný tip",
-        "Kedy bude ďalší stream?", "Ďakujem za odpoveď!"
-    )
+    private var pendingPermissionAction: (() -> Unit)? = null
 
+    private val sessionListener = object : StudioListener {
+        override fun onStudioDataChanged() {
+            refreshStatusOnly()
+            if (page == 0 || page == 1) render()
+            updateConnectionButtons()
+        }
+
+        override fun onLiveStatusChanged(state: LiveConnectionState, status: String) {
+            refreshStatusOnly(announceChange = true)
+            updateConnectionButtons()
+            if (page == 0) render()
+        }
+
+        override fun onAnnouncement(message: String) {
+            announce(message)
+        }
+    }
+
+    /** Builds the Android activity and renders the dashboard. */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        store = PreferenceStore(this)
-        data = store.load()
-        soundVolume = data.soundVolume
-        data.simulatorRunning = false
-        liveConnection = LiveConnection(this, ::addEvent) { state, message ->
-            runOnUiThread {
-                val formatted = LiveStatusFormatter.format(state, data.liveUsername, message)
-                data.liveState = state
-                data.liveStatusMessage = formatted
-                if (state == LiveConnectionState.OFFLINE && formatted == LiveStatusFormatter.NOT_LIVE) {
-                    data.liveEnabled = false
-                }
-                persist()
-                statusView.text = liveStatusText()
-                updateConnectionButtons()
-                if (formatted != lastAnnouncedLiveStatus) {
-                    lastAnnouncedLiveStatus = formatted
-                    statusView.contentDescription = formatted
-                    statusView.announceForAccessibility(formatted)
-                }
-                render()
-            }
-        }
-        eventSource = InternalSimulator(handler, { data.simulatorIntervalSeconds * 1000L }) {
-            sampleEvent(EventType.entries.random())
-        }
-        speech = NativeSpeech(this, { spoken ->
-            runOnUiThread {
-                data.history.add(0, spoken)
-                if (data.history.size > 100) data.history.removeAt(data.history.lastIndex)
-                persist()
-                if (page == 3) render()
-            }
-        }, { message -> handler.post { announce(message) } })
-        speech.configure(data.settings)
-        sounds = PulseSounds()
-        giftSounds = GiftSoundPlayer(sounds)
-        giftSounds.configure(data.giftSoundVolume, data.giftCooldownSeconds)
+        session = StudioSession.get(this)
         buildShell()
         render()
-        if (data.liveEnabled && data.liveUsername.isNotBlank()) {
-            liveConnection.connect(data.liveUsername)
+        if (data.liveEnabled && data.liveUsername.isNotBlank() && !session.isConnectionActive()) {
+            session.startLive(data.liveUsername)
         }
+    }
+
+    /** Registers the session listener and refreshes status when visible. */
+    override fun onStart() {
+        super.onStart()
+        if (!listenerRegistered) {
+            session.registerListener(sessionListener)
+            listenerRegistered = true
+        }
+        refreshStatusOnly()
+        updateConnectionButtons()
+    }
+
+    /** Unregisters the session listener when hidden. */
+    override fun onStop() {
+        if (listenerRegistered) {
+            session.unregisterListener(sessionListener)
+            listenerRegistered = false
+        }
+        super.onStop()
+    }
+
+    /** Releases session resources and unregisters the listener. */
+    override fun onDestroy() {
+        if (listenerRegistered) {
+            session.unregisterListener(sessionListener)
+            listenerRegistered = false
+        }
+        if (isFinishing) {
+            session.releaseIfIdle()
+        }
+        super.onDestroy()
+    }
+
+    /** Handles notification permission result and resumes any pending action. */
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_NOTIFICATIONS) return
+        val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        if (!granted) announce(getString(R.string.notification_permission_denied))
+        val pending = pendingPermissionAction
+        pendingPermissionAction = null
+        pending?.invoke()
+        if (::pageBody.isInitialized && page == 3) render()
     }
 
     private fun buildShell() {
@@ -96,29 +149,53 @@ class MainActivity : Activity() {
         }
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(16), dp(20), dp(10))
+            setPadding(dp(20), dp(14), dp(20), dp(10))
         }
-        top.addView(TextView(this).apply {
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(ImageView(this).apply {
+            setImageResource(R.drawable.logo_vasek)
+            contentDescription = "Logo LivePulse Studio"
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = true
+        }, LinearLayout.LayoutParams(dp(58), dp(58)).apply { marginEnd = dp(12) })
+        val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titles.addView(TextView(this).apply {
             text = "LIVEPULSE STUDIO"
             textSize = 12f
             setTextColor(0xFF7FB9B1.toInt())
             letterSpacing = 0.15f
+            contentDescription = "LivePulse Studio"
         })
-        top.addView(TextView(this).apply {
+        titles.addView(TextView(this).apply {
             text = "LIVE riadenie"
             textSize = 23f
             setTextColor(0xFFFFFFFF.toInt())
-            setPadding(0, dp(3), 0, dp(10))
-            contentDescription = "LivePulse Studio. LIVE riadenie."
+            contentDescription = "LIVE riadenie"
         })
+        titles.addView(TextView(this).apply {
+            text = getString(R.string.app_signature)
+            textSize = 13f
+            setTextColor(0xFFB6CBC7.toInt())
+            contentDescription = getString(R.string.app_signature)
+        })
+        header.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(header)
+
         statusView = TextView(this).apply {
-            textSize = 14f
+            textSize = 15f
             setTextColor(0xFFE8F1EF.toInt())
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(12), dp(12), dp(12), dp(12))
             setBackgroundColor(0xFF143337.toInt())
+            minHeight = dp(52)
+            gravity = Gravity.CENTER_VERTICAL
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        top.addView(statusView)
+        top.addView(statusView, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8)
+        })
 
         val connectCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -126,35 +203,43 @@ class MainActivity : Activity() {
             setBackgroundColor(0xFF123033.toInt())
         }
         liveUsernameInput = EditText(this).apply {
-            hint = "TikTok meno"
+            hint = "TikTok meno (napr. @tvoje_meno)"
+            contentDescription = "TikTok meno"
             setText(data.liveUsername)
             isSingleLine = true
             setTextColor(0xFFFFFFFF.toInt())
             setHintTextColor(0xFF91AAA6.toInt())
             textSize = 18f
-            minHeight = dp(56)
-            contentDescription = "TikTok meno"
-            addTextChangedListener(object : android.text.TextWatcher {
+            minHeight = dp(60)
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_DONE) {
+                    startLiveConnection()
+                    true
+                } else {
+                    false
+                }
+            }
+            addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
                 override fun afterTextChanged(s: android.text.Editable?) {
-                    val value = s?.toString()?.trim().orEmpty()
-                    if (value != data.liveUsername) {
+                    val value = s?.toString()?.trim()?.take(StudioDataCodec.MAX_USERNAME).orEmpty()
+                    if (!isLiveActive() && value != data.liveUsername) {
                         data.liveUsername = value
-                        data.liveConfig = data.liveConfig.copy(username = value)
-                        persist()
+                        session.persist()
                     }
                 }
             })
         }
         connectCard.addView(liveUsernameInput)
         liveConnectButton = Button(this).apply {
-            text = "PRIPOJIŤ NA LIVE"
+            text = TEXT_CONNECT_UPPER
             minHeight = dp(64)
             textSize = 18f
             setTextColor(0xFFFFFFFF.toInt())
             setBackgroundColor(0xFFFF5C69.toInt())
-            contentDescription = "Pripojiť na LIVE"
+            contentDescription = TEXT_CONNECT
             setOnClickListener { startLiveConnection() }
         }
         connectCard.addView(liveConnectButton, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -162,14 +247,14 @@ class MainActivity : Activity() {
         })
         liveDisconnectButton = Button(this).apply {
             text = "Odpojiť"
-            minHeight = dp(52)
-            textSize = 15f
+            minHeight = dp(60)
+            textSize = 16f
             setTextColor(0xFFBFD1CE.toInt())
-            contentDescription = "Odpojiť od LIVE"
+            contentDescription = "Odpojiť od LIVE a zastaviť čítanie na pozadí"
             setOnClickListener { stopLiveConnection() }
         }
         connectCard.addView(liveDisconnectButton, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(4)
+            topMargin = dp(6)
         })
         updateConnectionButtons()
         top.addView(connectCard)
@@ -188,24 +273,26 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(4), dp(4), dp(4), dp(6))
             setBackgroundColor(0xFF0D2022.toInt())
-            contentDescription = "Spodná mobilná navigácia"
+            contentDescription = "Spodná navigácia"
         }
         pages.forEachIndexed { index, label ->
-            bottom.addView(Button(this).apply {
+            val navButton = Button(this).apply {
                 text = label
-                minHeight = dp(56)
-                textSize = 12f
-                setTextColor(if (index == page) 0xFFFF767F.toInt() else 0xFF9FB1AE.toInt())
-                contentDescription = "Otvoriť $label"
-                setOnClickListener { page = index; render(); announce("Obrazovka: $label") }
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                minHeight = dp(60)
+                textSize = 13f
+                setOnClickListener { openPage(index) }
+            }
+            navButtons.add(navButton)
+            bottom.addView(navButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
         root.addView(bottom)
         setContentView(root)
+        updateNavButtons()
     }
 
     private fun render() {
         statusView.text = liveStatusText()
+        updateNavButtons()
         pageBody.removeAllViews()
         currentContainer = pageBody
         when (page) {
@@ -216,14 +303,51 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun liveStatusText(): String {
-        val live = LiveStatusFormatter.format(data.liveState, data.liveUsername, data.liveStatusMessage)
-        val simulator = if (data.simulatorRunning) " · TESTOVACÍ SIMULÁTOR BEŽÍ" else ""
-        return "$live$simulator"
+    private fun openPage(index: Int) {
+        val safeIndex = index.coerceIn(0, pages.lastIndex)
+        page = safeIndex
+        actionSection = null
+        render()
+        announce("Strana ${safeIndex + 1} z ${pages.size}: ${pages[safeIndex]}")
     }
 
+    private fun openSection(section: ActionSection) {
+        page = 2
+        actionSection = section
+        render()
+        announce("Sekcia ${section.title}, strana 1 z 1")
+    }
+
+    private fun updateNavButtons() {
+        navButtons.forEachIndexed { index, button ->
+            val label = pages.getOrElse(index) { "" }
+            val selected = index == page
+            button.setTextColor(if (selected) 0xFFFF767F.toInt() else 0xFF9FB1AE.toInt())
+            button.contentDescription = if (selected) {
+                "$label, karta ${index + 1} z ${pages.size}, vybratá"
+            } else {
+                "$label, karta ${index + 1} z ${pages.size}"
+            }
+        }
+    }
+
+    private fun refreshStatusOnly(announceChange: Boolean = true) {
+        if (!::statusView.isInitialized) return
+        val status = liveStatusText()
+        statusView.text = status
+        statusView.contentDescription = status
+        if (announceChange && status != lastAnnouncedLiveStatus) {
+            lastAnnouncedLiveStatus = status
+            statusView.announceForAccessibility(status)
+        }
+    }
+
+    private fun liveStatusText(): String =
+        LiveStatusFormatter.format(data.liveState, data.liveUsername, data.liveStatusMessage)
+
     private fun isLiveActive(): Boolean =
-        data.liveState == LiveConnectionState.CONNECTING ||
+        session.isConnectionActive() ||
+            data.liveState == LiveConnectionState.CONNECTING ||
             data.liveState == LiveConnectionState.CONNECTED ||
             data.liveState == LiveConnectionState.RECONNECTING
 
@@ -231,98 +355,118 @@ class MainActivity : Activity() {
         if (!::liveConnectButton.isInitialized || !::liveDisconnectButton.isInitialized) return
         val active = isLiveActive()
         liveDisconnectButton.visibility = if (active) View.VISIBLE else View.GONE
-        liveConnectButton.text = if (active) "Znova pripojiť" else "PRIPOJIŤ NA LIVE"
-        liveConnectButton.contentDescription = if (active) "Znova pripojiť na LIVE" else "Pripojiť na LIVE"
+        liveConnectButton.text = if (active) "Znova pripojiť" else TEXT_CONNECT_UPPER
+        liveConnectButton.contentDescription = if (active) "Znova pripojiť na LIVE" else TEXT_CONNECT
     }
 
     private fun startLiveConnection() {
         val raw = liveUsernameInput.text.toString()
-        val parsed = TikTokUsernameParser.parse(raw)
-        if (parsed == null) {
-            data.liveEnabled = false
-            persist()
-            liveConnection.connect(raw)
+        if (TikTokUsernameParser.parse(raw) == null) {
+            session.startLive(raw)
             return
         }
-        data.liveUsername = parsed
-        data.liveConfig = data.liveConfig.copy(username = parsed)
-        data.liveEnabled = true
-        persist()
-        liveConnection.connect(parsed)
+        withNotificationPermission {
+            session.startLive(raw)
+        }
     }
 
     private fun stopLiveConnection() {
-        data.liveEnabled = false
-        persist()
-        liveConnection.stop()
+        session.disconnectLive(markDisabled = true)
+        announce("LIVE bolo odpojené")
+        render()
     }
 
-    private fun actionsPage() {
-        heading("Akcie a udalosti")
-        val features = listOf(
-            "Pravidlá" to "Automatizácie",
-            "Zvuky" to "Tóny udalostí",
-            "TTS" to "Slovenský hlas",
-            "Darčeky/ciele" to "Ciele komunity",
-            "Overlay" to "Pre stream",
-            "Body" to "Rebríček"
-        )
-        features.chunked(2).forEach { pair ->
-            row {
-                pair.forEach { (title, subtitle) ->
-                    card(title, subtitle, weight = 1f) {
-                        actionButton("Otvoriť") {
-                            page = when (title) {
-                                "Pravidlá" -> 2
-                                "Zvuky" -> 2
-                                "TTS" -> 2
-                                "Darčeky/ciele" -> 2
-                                "Overlay" -> 2
-                                else -> 2
-                            }
-                            render()
-                        }
-                    }
-                }
-            }
+    private fun withNotificationPermission(action: () -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            action()
+            return
         }
-        rulesPage()
-        soundsPage()
-        ttsPage()
-        goalsPage()
-        scoresPage()
-        simulatorPage()
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            action()
+            return
+        }
+        pendingPermissionAction = action
+        AlertDialog.Builder(this)
+            .setTitle(R.string.notification_permission_title)
+            .setMessage(R.string.notification_permission_message)
+            .setPositiveButton(R.string.notification_permission_allow) { _, _ ->
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            }
+            .setNegativeButton(R.string.notification_permission_deny) { _, _ ->
+                val pending = pendingPermissionAction
+                pendingPermissionAction = null
+                announce(getString(R.string.notification_permission_denied))
+                pending?.invoke()
+            }
+            .setOnCancelListener {
+                pendingPermissionAction = null
+            }
+            .show()
     }
 
     private fun dashboard() {
         heading("Prehľad")
-        val count = data.events.size
+        liveSummaryCard()
+        quickActionsCard()
+        backgroundReadingCard()
+        eventStatsGrid()
+        communityScoresCard()
+        activeGoalCard()
+        latestEventCard()
+    }
+
+    private fun liveSummaryCard() {
         card {
             label("TikTok LIVE")
-            label(LiveStatusFormatter.format(data.liveState, data.liveUsername, data.liveStatusMessage))
+            label(liveStatusText())
             row {
-                actionButton(if (isLiveActive()) "Odpojiť" else "PRIPOJIŤ NA LIVE") {
-                    if (isLiveActive()) stopLiveConnection() else startLiveConnection()
+                val active = isLiveActive()
+                actionButton(if (active) "Odpojiť" else TEXT_CONNECT_UPPER,
+                    if (active) "Odpojiť od LIVE" else TEXT_CONNECT) {
+                    if (active) stopLiveConnection() else startLiveConnection()
                 }
             }
         }
+    }
+
+    private fun quickActionsCard() {
         card {
-            label("Testovací režim")
-            label(if (data.simulatorRunning) "Beží · každých ${data.simulatorIntervalSeconds} sekundy" else "Zastavený · testovacie dáta")
+            label("Rýchle akcie")
+            label("Ovládanie hlasu a stavu bez hľadania v menu.")
             row {
-                actionButton(if (data.simulatorRunning) "Pozastaviť" else "Spustiť simulátor") {
-                    setSimulator(!data.simulatorRunning)
+                actionButton("Prečítať stav LIVE", "Oznámiť aktuálny stav LIVE") {
+                    announce(liveStatusText())
                 }
-                actionButton("Zastaviť hlas") { stopSpeech(); announce("Fronta hlasu zastavená") }
+                actionButton("Zopakovať poslednú vetu", "Zopakovať naposledy prečítanú vetu") {
+                    session.repeatLastSpoken()
+                }
             }
             row {
-                actionButton(if (speech.isPaused()) "Pokračovať v hlase" else "Pozastaviť hlas") {
-                    if (speech.isPaused()) speech.resume() else speech.pause()
-                    announce(if (speech.isPaused()) "Hlas pozastavený" else "Hlas pokračuje")
+                actionButton("Zastaviť hlas", "Zastaviť čítanie a vymazať frontu hlasu") {
+                    session.stopSpeech()
+                    announce("Hlas zastavený")
+                    render()
+                }
+                val paused = session.speech.isPaused()
+                actionButton(if (paused) "Pokračovať v hlase" else "Pozastaviť hlas",
+                    if (paused) "Pokračovať v hlasovom čítaní" else "Pozastaviť hlasové čítanie") {
+                    if (paused) session.speech.resume() else session.speech.pause()
+                    announce(if (paused) "Hlas pokračuje" else "Hlas pozastavený")
                     render()
                 }
             }
         }
+    }
+
+    private fun backgroundReadingCard() {
+        card {
+            label("Čítanie na pozadí")
+            label("LivePulse číta komentáre aj po minimalizovaní, zatvorení z nedávnych aplikácií alebo pri vypnutej obrazovke. V oznámení „LivePulse číta komentáre“ je tlačidlo Zastaviť.")
+        }
+    }
+
+    private fun eventStatsGrid() {
+        val count = data.events.size
         val stat = listOf(
             "Všetky udalosti" to count,
             "Komentáre" to countType(EventType.COMMENT),
@@ -338,43 +482,71 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun communityScoresCard() {
         card {
             label("Body komunity")
             label("${data.scores.values.sum()} bodov · ${data.scores.size} členov rebríčka")
         }
+    }
+
+    private fun activeGoalCard() {
         val activeGoal = data.goals.firstOrNull { !it.completed }
         card {
             label("Aktívny cieľ")
-            label(activeGoal?.let { "${it.name}: ${it.progress}/${it.target} ${it.type.label.lowercase()}" }
+            label(activeGoal?.let { "${it.name}: ${it.progress}/${it.target} ${it.type.label.lowercase(Locale.ROOT)}" }
                 ?: "Zatiaľ nemáš aktívny cieľ")
             if (activeGoal != null) progressBar(activeGoal)
-            actionButton("Otvoriť ciele") { page = 6; render() }
+            actionButton("Otvoriť ciele", "Otvoriť stránku cieľov") {
+                openSection(ActionSection.GOALS)
+            }
         }
-        heading("Rýchle testovanie")
-        row {
-            actionButton("Test komentára") { addEvent(PulseEvent(nextId(), EventType.COMMENT, "Testovací divák", "Ahoj, toto je test hlasu")) }
-            actionButton("Test darčeka") { addEvent(PulseEvent(nextId(), EventType.GIFT, "Testovací divák", amount = data.settings.giftThreshold)) }
+    }
+
+    private fun latestEventCard() {
+        val latest = data.events.firstOrNull() ?: return
+        card {
+            label("Posledná udalosť")
+            label("${latest.type.label} · ${latest.user}")
+            if (latest.text.isNotBlank()) label(latest.text)
+            actionButton("Prečítať poslednú udalosť", "Prečítať poslednú udalosť nahlas") {
+                session.speakEvent(latest)
+            }
         }
     }
 
     private fun eventsPage() {
-        heading("Udalosti")
+        val activity = this
+        heading("Chat a udalosti")
         label("${data.events.size} uložených udalostí · najnovšie navrchu")
-        val filters = horizontal()
+        val scrollFilters = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            contentDescription = "Filtre udalostí"
+        }
+        val filters = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         (listOf<EventType?>(null) + EventType.entries).forEach { type ->
             filters.addView(button(type?.label ?: "Všetky", "Filtrovať: ${type?.label ?: "všetky udalosti"}") {
                 eventFilter = type
                 render()
+                announce("Filter: ${type?.label ?: "všetky udalosti"}")
             })
         }
-        pageBody.addView(filters)
+        scrollFilters.addView(filters)
+        pageBody.addView(scrollFilters)
         val visible = data.events.filter { eventFilter == null || it.type == eventFilter }
-        if (visible.isEmpty()) empty("Zatiaľ tu nie sú žiadne udalosti. Skús simulátor.")
-        visible.forEach { event ->
+        if (visible.isEmpty()) {
+            empty("Zatiaľ tu nie sú žiadne LIVE udalosti. Po pripojení na LIVE sa zobrazia komentáre a darčeky.")
+        }
+        visible.forEachIndexed { index, event ->
+            val position = "položka ${index + 1} z ${visible.size}"
             card {
-                val identity = if (event.displayName.isNotBlank())
-                    "${event.displayName} · ${event.user}" else event.user
-                label("${event.type.label} · $identity · ${event.source}")
+                val identity = if (event.displayName.isNotBlank()) {
+                    "${event.displayName} · ${event.user}"
+                } else {
+                    event.user
+                }
+                label("${event.type.label} · $identity")
                 if (event.text.isNotBlank()) label(event.text)
                 if (event.type == EventType.GIFT) {
                     val giftName = event.giftName.ifBlank { "Darček" }
@@ -382,56 +554,116 @@ class MainActivity : Activity() {
                 }
                 label("${formatTime(event.time)} · ${if (event.read) "prečítané" else "neprečítané"}")
                 row {
-                    actionButton("Detail") {
-                        val giftDetail = if (event.type == EventType.GIFT)
-                            "\nDarček: ${event.giftName.ifBlank { "Neznámy" }}\nPočet: ${event.comboCount}\nHodnota: ${event.amount}"
-                        else ""
-                        AlertDialog.Builder(this@MainActivity)
+                    actionButton("Detail", "Detail udalosti, $position") {
+                        val giftDetail = if (event.type == EventType.GIFT) {
+                            "\nDarček: ${event.giftName.ifBlank { "Neznámy" }}\nPočet: ${event.comboCount.coerceAtLeast(1)}\nHodnota: ${event.amount}"
+                        } else {
+                            ""
+                        }
+                        AlertDialog.Builder(activity)
                             .setTitle("Detail udalosti")
                             .setMessage("${event.type.label}\nPoužívateľ: ${event.user}\n${event.text}\nČas: ${formatTime(event.time)}$giftDetail")
-                            .setPositiveButton("Zavrieť", null).show()
+                            .setPositiveButton("Zavrieť", null)
+                            .show()
                     }
-                    actionButton("Prečítať") { speakEvent(event) }
-                    actionButton("Vymazať") {
+                    actionButton("Prečítať", "Prečítať udalosť od ${event.user}, $position") {
+                        session.speakEvent(event)
+                    }
+                    actionButton("Vymazať", "Vymazať udalosť od ${event.user}, $position") {
                         data.events.removeAll { it.id == event.id }
-                        persist(); render(); announce("Udalosť vymazaná")
+                        session.persist()
+                        render()
+                        announce("Udalosť vymazaná")
                     }
                 }
             }
         }
-        if (data.events.isNotEmpty()) actionButton("Vymazať všetky udalosti") {
-            AlertDialog.Builder(this).setTitle("Vymazať udalosti?")
-                .setMessage("Táto akcia sa nedá vrátiť späť.")
-                .setNegativeButton("Zrušiť", null).setPositiveButton("Vymazať") { _, _ ->
-                    data.events.clear(); persist(); render(); announce("Udalosti vymazané")
-                }.show()
+        if (data.events.isNotEmpty()) {
+            actionButton("Vymazať všetky udalosti", "Vymazať všetky udalosti po potvrdení") {
+                AlertDialog.Builder(this)
+                    .setTitle("Vymazať udalosti?")
+                    .setMessage("Táto akcia sa nedá vrátiť späť.")
+                    .setNegativeButton(TEXT_CANCEL, null)
+                    .setPositiveButton("Vymazať") { _, _ ->
+                        data.events.clear()
+                        session.persist()
+                        render()
+                        announce("Udalosti vymazané")
+                    }
+                    .show()
+            }
         }
     }
 
-    private fun rulesPage() {
+    private fun actionsPage() {
+        val section = actionSection
+        if (section == null) {
+            heading("Akcie")
+            label("Vyber si oblasť. Každá oblasť má vlastnú obrazovku s tlačidlom Späť.")
+            ActionSection.entries.chunked(2).forEach { pair ->
+                row {
+                    pair.forEach { item ->
+                        card(item.title, item.subtitle, weight = 1f) {
+                            actionButton("Otvoriť", "Otvoriť ${item.title}") {
+                                openSection(item)
+                            }
+                        }
+                    }
+                }
+            }
+            return
+        }
+        actionButton("Späť na Akcie", "Späť na zoznam akcií") {
+            actionSection = null
+            render()
+            announce("Akcie, strana 1 z ${ActionSection.entries.size + 1}")
+        }
+        when (section) {
+            ActionSection.RULES -> rulesSection()
+            ActionSection.SOUNDS -> soundsSection()
+            ActionSection.TTS -> ttsSection()
+            ActionSection.GOALS -> goalsSection()
+            ActionSection.SCORES -> scoresSection()
+        }
+    }
+
+    private fun rulesSection() {
         heading("Pravidlá")
-        label("Automatizuj testovacie udalosti. Pravidlá zostanú uložené v tomto zariadení.")
-        actionButton("Pridať pravidlo") { editRule(null) }
+        label("Automatizuj LIVE udalosti. Pravidlá zostanú uložené v tomto zariadení.")
+        actionButton("Pridať pravidlo", "Pridať nové pravidlo") { editRule(null) }
         if (data.rules.isEmpty()) empty("Zatiaľ nemáš pravidlá. Pridaj prvé pravidlo.")
-        data.rules.forEach { rule ->
+        data.rules.forEachIndexed { index, rule ->
             card {
-                label(rule.name)
+                label("${index + 1}. ${rule.name}")
                 label("${if (rule.enabled) "Zapnuté" else "Vypnuté"} · ${rule.type.label} · ${rule.condition.labelFor(rule.value)} → ${rule.action.label}")
                 row {
-                    actionButton(if (rule.enabled) "Vypnúť" else "Zapnúť") {
+                    actionButton(if (rule.enabled) "Vypnúť" else "Zapnúť",
+                        if (rule.enabled) "Vypnúť pravidlo ${rule.name}" else "Zapnúť pravidlo ${rule.name}") {
                         replaceRule(rule.copy(enabled = !rule.enabled))
                     }
-                    actionButton("Upraviť") { editRule(rule) }
-                    actionButton("Zmazať") {
-                        data.rules.removeAll { it.id == rule.id }; persist(); render()
+                    actionButton("Upraviť", "Upraviť pravidlo ${rule.name}") { editRule(rule) }
+                    actionButton("Zmazať", "Zmazať pravidlo ${rule.name}") {
+                        data.rules.removeAll { it.id == rule.id }
+                        session.persist()
+                        render()
+                        announce("Pravidlo vymazané")
                     }
                 }
             }
         }
     }
 
-    private fun ttsPage() {
+    private fun ttsSection() {
         heading("Hlas a čítanie")
+        ttsFiltersCard()
+        ttsVoiceCard()
+        ttsQueueCard()
+        heading("História prečítaného")
+        if (data.history.isEmpty()) empty("Zatiaľ nič nebolo prečítané.")
+        data.history.take(30).forEach { card(it) }
+    }
+
+    private fun ttsFiltersCard() {
         card {
             label("Filtre čítania")
             settingToggle("Komentáre", data.settings.comments) { data.settings = data.settings.copy(comments = it) }
@@ -441,444 +673,508 @@ class MainActivity : Activity() {
             label("Minimálna hodnota darčeka: ${data.settings.giftThreshold}")
             seekBar(data.settings.giftThreshold.coerceIn(10, 1000), 1000, "Prah veľkého darčeka") {
                 data.settings = data.settings.copy(giftThreshold = it.coerceAtLeast(10))
-                persist()
+                session.updateSettingsAndPersist()
             }
         }
+    }
+
+    private fun ttsVoiceCard() {
         card {
             label("Nastavenie hlasu")
             label("Rýchlosť: ${"%.1f".format(Locale.ROOT, data.settings.speed)}×")
             seekBar(((data.settings.speed - 0.5f) * 10).toInt(), 15, "Rýchlosť hlasu") {
                 data.settings = data.settings.copy(speed = (0.5f + it / 10f).coerceIn(0.5f, 2f))
-                speech.configure(data.settings); persist()
+                session.updateSettingsAndPersist()
             }
             label("Výška hlasu: ${"%.1f".format(Locale.ROOT, data.settings.pitch)}×")
             seekBar(((data.settings.pitch - 0.5f) * 10).toInt(), 15, "Výška hlasu") {
                 data.settings = data.settings.copy(pitch = (0.5f + it / 10f).coerceIn(0.5f, 2f))
-                speech.configure(data.settings); persist()
+                session.updateSettingsAndPersist()
             }
             row {
-                actionButton("Otestovať hlas") { speech.enqueue("Ahoj, toto je test slovenského hlasu LivePulse Studio.") }
-                actionButton(if (speech.isPaused()) "Pokračovať" else "Pauza") {
-                    if (speech.isPaused()) speech.resume() else speech.pause()
+                actionButton("Prehrať ukážku hlasu", "Prehrať slovenskú ukážku hlasu") {
+                    session.speech.enqueue("LivePulse Studio. Hlas je pripravený čítať LIVE komentáre.", priority = true)
+                }
+                actionButton(if (session.speech.isPaused()) "Pokračovať" else "Pauza",
+                    if (session.speech.isPaused()) "Pokračovať v čítaní" else "Pozastaviť čítanie") {
+                    if (session.speech.isPaused()) session.speech.resume() else session.speech.pause()
                     render()
                 }
-                actionButton("Zastaviť") { stopSpeech(); render() }
+                actionButton("Zastaviť", "Zastaviť čítanie") {
+                    session.stopSpeech()
+                    render()
+                }
             }
         }
-        card {
-            label("Fronta hlasu")
-            label(speech.queueDescription())
-            row {
-                actionButton("Pokračovať") { speech.resume(); announce("Hlas pokračuje") }
-                actionButton("Vymazať frontu") { stopSpeech(); render(); announce("Fronta vymazaná") }
-            }
-        }
-        heading("História prečítaného")
-        if (data.history.isEmpty()) empty("Zatiaľ nič nebolo prečítané.")
-        data.history.take(30).forEach { card(it) }
     }
 
-    private fun soundsPage() {
-        heading("Zvuky")
+    private fun ttsQueueCard() {
         card {
-            label("Originálne tóny vygenerované v zariadení")
-            settingToggle("Zvukové efekty zapnuté", data.soundsEnabled) {
-                data.soundsEnabled = it; persist()
-            }
-            EventType.entries.forEach { type ->
-                settingToggle("Tón pri udalosti: ${type.label}", data.soundMask and (1 shl type.ordinal) != 0) { checked ->
-                    val bit = 1 shl type.ordinal
-                    data.soundMask = if (checked) data.soundMask or bit else data.soundMask and bit.inv()
-                    persist()
+            label("Fronta hlasu")
+            label(session.speech.queueDescription())
+            label("Fronta je ohraničená na ${NativeSpeech.MAX_QUEUE_ITEMS} položiek. Staré komentáre sa zahadzujú a darčeky majú prednosť.")
+            row {
+                actionButton("Pokračovať", "Pokračovať v čítaní fronty") {
+                    session.speech.resume()
+                    announce("Hlas pokračuje")
                 }
-            }
-            label("Hlasitosť tónu: $soundVolume %")
-            seekBar(soundVolume, 100, "Hlasitosť tónu") { soundVolume = it; data.soundVolume = it; persist() }
-            actionButton("Otestovať tón") { sounds.play(EventType.GIFT, data.soundVolume) }
-        }
-        heading("Zvuky darčekov")
-        label("Každý povolený darček má stabilne priradený originálny, programovo generovaný tón.")
-        card {
-            settingToggle("Zvuky darčekov zapnuté", data.soundsEnabled) {
-                data.soundsEnabled = it
-                persist()
-            }
-            label("Hlasitosť darčekov: ${data.giftSoundVolume} %")
-            seekBar(data.giftSoundVolume, 100, "Hlasitosť darčekov") {
-                data.giftSoundVolume = it
-                giftSounds.configure(it, data.giftCooldownSeconds)
-                persist()
-            }
-            label("Cooldown: ${data.giftCooldownSeconds} s")
-            seekBar(data.giftCooldownSeconds, 10, "Cooldown darčekových zvukov") {
-                data.giftCooldownSeconds = it
-                giftSounds.configure(data.giftSoundVolume, it)
-                persist()
-            }
-            settingToggle("Jemný fallback tón pre neznámy alebo zakázaný darček", data.giftFallbackEnabled) {
-                data.giftFallbackEnabled = it
-                persist()
-            }
-            label("Limit súčasného prehrávania: 1; fronta je ohraničená na 24 položiek.")
-        }
-        data.giftSounds.forEachIndexed { index, gift ->
-            card(gift.giftName, if (gift.enabled) "Povolené · ${gift.soundId.label}" else "Zakázané") {
-                settingToggle("Povoliť darček", gift.enabled) { enabled ->
-                    data.giftSounds[index] = gift.copy(enabled = enabled)
-                    persist()
+                actionButton("Vymazať frontu", "Vymazať frontu hlasu") {
+                    session.stopSpeech()
                     render()
+                    announce("Fronta vymazaná")
                 }
-                val spinner = Spinner(this@MainActivity).apply {
-                    adapter = ArrayAdapter(
-                        this@MainActivity,
-                        android.R.layout.simple_spinner_dropdown_item,
-                        GiftSoundId.entries.map { it.label }
-                    )
-                    setSelection(gift.soundId.ordinal)
-                    contentDescription = "Zvuk pre darček ${gift.giftName}"
-                    onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                        override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-                        override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                            val selected = GiftSoundId.entries[position]
-                            if (selected != gift.soundId) {
-                                data.giftSounds[index] = gift.copy(soundId = selected)
-                                persist()
-                            }
-                        }
-                    }
-                }
-                currentContainer.addView(spinner)
-                actionButton("Prehrať náhľad") {
-                    sounds.playGift(gift.soundId, data.giftSoundVolume)
+                actionButton("Zopakovať poslednú", "Zopakovať poslednú prečítanú vetu") {
+                    session.repeatLastSpoken()
                 }
             }
         }
-        actionButton("Obnoviť predvolený schválený zoznam") {
+    }
+
+    private fun soundsSection() {
+        heading("Zvuky")
+        eventSoundsCard()
+        heading("Zvuky darčekov")
+        label("Schválené zvuky: ${GiftSoundId.approvedLabels.joinToString(", ")}.")
+        giftSoundsCard()
+        giftSoundItems()
+        actionButton("Obnoviť predvolený schválený zoznam", "Obnoviť predvolený zoznam schválených zvukov darčekov") {
             data.giftSounds.clear()
-            data.giftSounds.addAll(GiftSoundCatalog.defaults)
-            persist()
+            data.giftSounds.addAll(GiftSoundCatalog.defaults.map { it.copy() })
+            session.persist()
             render()
             announce("Predvolený zoznam darčekov bol obnovený")
         }
     }
 
-    private fun scoresPage() {
+    private fun eventSoundsCard() {
+        card {
+            label("Tóny udalostí generované v zariadení")
+            settingToggle("Zvukové efekty zapnuté", data.soundsEnabled) {
+                data.soundsEnabled = it
+                session.persist()
+            }
+            EventType.entries.forEach { type ->
+                settingToggle("Tón pri udalosti: ${type.label}", data.soundMask and (1 shl type.ordinal) != 0) { checked ->
+                    val bit = 1 shl type.ordinal
+                    data.soundMask = if (checked) data.soundMask or bit else data.soundMask and bit.inv()
+                    session.persist()
+                }
+            }
+            label("Hlasitosť tónu: ${data.soundVolume} %")
+            seekBar(data.soundVolume, 100, "Hlasitosť tónu") {
+                data.soundVolume = it.coerceIn(0, 100)
+                session.persist()
+            }
+            actionButton("Prehrať ukážku tónu", "Prehrať ukážkový tón udalosti") {
+                session.sounds.play(EventType.GIFT, data.soundVolume)
+            }
+        }
+    }
+
+    private fun giftSoundsCard() {
+        card {
+            settingToggle("Zvuky darčekov zapnuté", data.soundsEnabled) {
+                data.soundsEnabled = it
+                session.persist()
+            }
+            label("Hlasitosť darčekov: ${data.giftSoundVolume} %")
+            seekBar(data.giftSoundVolume, 100, "Hlasitosť darčekov") {
+                data.giftSoundVolume = it.coerceIn(0, 100)
+                session.giftSounds.configure(data.giftSoundVolume, data.giftCooldownSeconds)
+                session.persist()
+            }
+            label("Cooldown: ${data.giftCooldownSeconds} s")
+            seekBar(data.giftCooldownSeconds, 10, "Cooldown darčekových zvukov") {
+                data.giftCooldownSeconds = it.coerceIn(0, 10)
+                session.giftSounds.configure(data.giftSoundVolume, data.giftCooldownSeconds)
+                session.persist()
+            }
+            settingToggle("Jemný fallback tón pre neznámy alebo zakázaný darček", data.giftFallbackEnabled) {
+                data.giftFallbackEnabled = it
+                session.persist()
+            }
+            label("Limit súčasného prehrávania: 1; fronta je ohraničená na ${GiftSoundPlayer.MAX_QUEUE_ITEMS} položiek.")
+        }
+    }
+
+    private fun giftSoundItems() {
+        val activity = this
+        data.giftSounds.forEachIndexed { index, gift ->
+            card(gift.giftName, if (gift.enabled) "Povolené · ${gift.soundId.label}" else "Zakázané") {
+                settingToggle("Povoliť darček ${gift.giftName}", gift.enabled) { enabled ->
+                    updateGiftEnabled(index, enabled)
+                }
+                val spinner = Spinner(activity).apply {
+                    adapter = ArrayAdapter(
+                        activity,
+                        android.R.layout.simple_spinner_dropdown_item,
+                        GiftSoundId.entries.map { it.label }
+                    )
+                    setSelection(gift.soundId.ordinal)
+                    contentDescription = "Zvuk pre darček ${gift.giftName}, položka ${index + 1} z ${data.giftSounds.size}"
+                    onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                        override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                        override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                            val selected = GiftSoundId.entries.getOrNull(position) ?: return
+                            if (selected != gift.soundId) {
+                                val current = data.giftSounds.getOrNull(index) ?: return
+                                data.giftSounds[index] = current.copy(soundId = selected)
+                                session.persist()
+                            }
+                        }
+                    }
+                }
+                currentContainer.addView(spinner)
+                actionButton("Prehrať náhľad", "Prehrať náhľad zvuku ${gift.soundId.label} pre darček ${gift.giftName}") {
+                    session.sounds.playGift(gift.soundId, data.giftSoundVolume)
+                }
+            }
+        }
+    }
+
+    private fun updateGiftEnabled(index: Int, enabled: Boolean) {
+        val current = data.giftSounds.getOrNull(index) ?: return
+        data.giftSounds[index] = current.copy(enabled = enabled)
+        session.persist()
+        render()
+    }
+
+    private fun scoresSection() {
+        val activity = this
         heading("Body komunity")
         card {
             label("Spolu: ${data.scores.values.sum()} bodov")
             label("Komentár +2 · sledovanie +10 · zdieľanie +5 · darček podľa hodnoty · lajky +0")
-            actionButton("Resetovať rebríček") {
-                AlertDialog.Builder(this@MainActivity).setTitle("Resetovať body?")
+            actionButton("Resetovať rebríček", "Resetovať body komunity po potvrdení") {
+                AlertDialog.Builder(activity).setTitle("Resetovať body?")
                     .setMessage("Uložené udalosti zostanú zachované.")
-                    .setNegativeButton("Zrušiť", null).setPositiveButton("Resetovať") { _, _ ->
-                        data.scores.clear(); persist(); render(); announce("Body boli vynulované")
+                    .setNegativeButton(TEXT_CANCEL, null)
+                    .setPositiveButton("Resetovať") { _, _ ->
+                        data.scores.clear()
+                        session.persist()
+                        render()
+                        announce("Body boli vynulované")
                     }.show()
             }
         }
         val ranking = data.scores.entries.sortedByDescending { it.value }
-        if (ranking.isEmpty()) empty("Rebríček sa naplní pri testovaní udalostí.")
+        if (ranking.isEmpty()) empty("Rebríček sa naplní po prvých LIVE udalostiach.")
         ranking.forEachIndexed { index, entry ->
             card("${index + 1}. miesto · ${entry.key}", "${entry.value} bodov")
         }
     }
 
-    private fun goalsPage() {
+    private fun goalsSection() {
         heading("Ciele")
         label("Sleduj pokrok komunity. Po splnení cieľa sa zobrazí oznámenie.")
-        actionButton("Vytvoriť cieľ") { editGoal(null) }
+        actionButton("Vytvoriť cieľ", "Vytvoriť nový cieľ") { editGoal(null) }
         if (data.goals.isEmpty()) empty("Zatiaľ nemáš ciele.")
-        data.goals.forEach { goal ->
+        data.goals.forEachIndexed { index, goal ->
+            val position = index + 1
+            val total = data.goals.size
             card {
-                label("${goal.name}${if (goal.completed) " · SPLNENÉ" else ""}")
-                label("${goal.progress} / ${goal.target} ${goal.type.label.lowercase()}")
+                label("Cieľ $position z $total: ${goal.name}${if (goal.completed) " · SPLNENÉ" else ""}")
+                label("${goal.progress} / ${goal.target} ${goal.type.label.lowercase(Locale.ROOT)}")
                 progressBar(goal)
                 row {
-                    actionButton("Upraviť") { editGoal(goal) }
-                    actionButton("Zmazať") {
-                        data.goals.removeAll { it.id == goal.id }; persist(); render()
+                    actionButton("Upraviť", "Upraviť cieľ ${goal.name}, položka $position z $total") { editGoal(goal) }
+                    actionButton("Zmazať", "Zmazať cieľ ${goal.name}, položka $position z $total") {
+                        data.goals.removeAll { it.id == goal.id }
+                        session.persist()
+                        render()
+                        announce("Cieľ vymazaný")
                     }
                 }
             }
-        }
-    }
-
-    private fun simulatorPage() {
-        heading("Simulátor udalostí")
-        card {
-            label("Iba jasne označené interné testovacie dáta. Tieto udalosti sa nepoužívajú ako skutočný LIVE chat.")
-            row {
-                actionButton(if (data.simulatorRunning) "Pozastaviť" else "Spustiť") {
-                    setSimulator(!data.simulatorRunning)
-                }
-                actionButton("Zastaviť") { setSimulator(false) }
-            }
-            label("Interval: ${data.simulatorIntervalSeconds} sekundy")
-            seekBar(data.simulatorIntervalSeconds, 30, "Interval simulátora v sekundách") {
-                data.simulatorIntervalSeconds = it.coerceAtLeast(1)
-                persist(); render()
-            }
-            actionButton("Vygenerovať náhodnú udalosť") { generateRandomEvent() }
-        }
-        heading("Jednorazové testy")
-        EventType.entries.forEach { type ->
-            actionButton("Test: ${type.label}") {
-                addEvent(sampleEvent(type))
-            }
-        }
-        actionButton("Test komentára s emoji a zátvorkami") {
-            addEvent(PulseEvent(nextId(), EventType.COMMENT, "Testovací divák", "Ahoj 😀 (toto sa nečíta) svet"))
-        }
-        actionButton("Test opakovaného spamu") {
-            addEvent(PulseEvent(nextId(), EventType.COMMENT, "Spamový účet", "spam spam spam spam"))
-        }
-        row {
-            actionButton("Test malého darčeka") { addEvent(PulseEvent(nextId(), EventType.GIFT, "Testovací divák", amount = (data.settings.giftThreshold - 1).coerceAtLeast(1), messageId = "test-small-${nextId()}", source = "TESTOVACÍ SIMULÁTOR", giftId = "rose", giftName = "Rose", comboCount = 1)) }
-            actionButton("Test veľkého darčeka") { addEvent(PulseEvent(nextId(), EventType.GIFT, "Testovací divák", amount = data.settings.giftThreshold, messageId = "test-big-${nextId()}", source = "TESTOVACÍ SIMULÁTOR", giftId = "lion", giftName = "Lion", comboCount = 3)) }
         }
     }
 
     private fun settingsPage() {
         heading("Nastavenia")
+        backgroundSettingsCard()
+        languageSettingsCard()
+        resetSettingsCard()
+        aboutCard()
+    }
+
+    private fun backgroundSettingsCard() {
         card {
-            label("Jazyk")
+            label("Čítanie na pozadí")
+            label("LivePulse číta komentáre na pozadí a zobrazuje trvalé oznámenie „LivePulse číta komentáre“ s tlačidlom Zastaviť.")
+            val permissionText = if (notificationsAllowed()) {
+                "Oznámenia sú povolené."
+            } else {
+                "Oznámenia nie sú povolené. Povol ich, aby bolo vidieť trvalé oznámenie s tlačidlom Zastaviť."
+            }
+            label(permissionText)
+            actionButton("Povoliť oznámenia", "Povoliť oznámenia pre čítanie na pozadí") {
+                withNotificationPermission {
+                    if (notificationsAllowed()) {
+                        announce("Oznámenia sú povolené")
+                    }
+                    if (page == 3) render()
+                }
+            }
+        }
+    }
+
+    private fun languageSettingsCard() {
+        val activity = this
+        card {
+            label("Jazyk a režim čítania")
             label("Rozhranie je dostupné v slovenčine.")
-            label("Režim čítania")
-            val modes = listOf("Prirodzený", "Stručný", "Pomaly")
-            val spinner = Spinner(this@MainActivity)
-            spinner.adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, modes)
+            val modes = listOf(StudioDataCodec.READ_MODE_NATURAL, StudioDataCodec.READ_MODE_BRIEF, StudioDataCodec.READ_MODE_SLOW)
+            val spinner = Spinner(activity)
+            spinner.adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, modes)
             spinner.setSelection(modes.indexOf(data.readMode).coerceAtLeast(0))
             spinner.contentDescription = "Režim čítania"
-            spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    data.readMode = modes[position]
-                    if (data.readMode == "Pomaly") data.settings = data.settings.copy(speed = 0.8f)
-                    persist()
+            spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    val mode = modes.getOrNull(position) ?: return
+                    data.readMode = mode
+                    if (mode == StudioDataCodec.READ_MODE_SLOW) {
+                        data.settings = data.settings.copy(speed = 0.8f)
+                    }
+                    session.updateSettingsAndPersist()
                 }
             }
             currentContainer.addView(spinner)
             label("Prah veľkého darčeka: ${data.settings.giftThreshold}")
             seekBar(data.settings.giftThreshold.coerceIn(10, 1000), 1000, "Prah veľkého darčeka") {
-                data.settings = data.settings.copy(giftThreshold = it.coerceAtLeast(10)); persist()
+                data.settings = data.settings.copy(giftThreshold = it.coerceAtLeast(10))
+                session.updateSettingsAndPersist()
             }
             settingToggle("Hlasové čítanie aktívne", data.ttsEnabled) { enabled ->
                 data.ttsEnabled = enabled
-                if (!enabled) stopSpeech()
+                if (!enabled) session.stopSpeech()
+                session.persist()
             }
             settingToggle("Zvukové efekty aktívne", data.soundsEnabled) {
-                data.soundsEnabled = it; persist()
+                data.soundsEnabled = it
+                session.persist()
             }
         }
+    }
+
+    private fun resetSettingsCard() {
+        val activity = this
         card {
             label("Obnoviť aplikáciu")
-            label("Vymaže udalosti, nastavenia, pravidlá, body aj ciele v tomto zariadení.")
-            actionButton("Resetovať všetky dáta") {
-                AlertDialog.Builder(this@MainActivity).setTitle("Resetovať všetky dáta?")
-                    .setMessage("Táto akcia sa nedá vrátiť späť.")
-                    .setNegativeButton("Zrušiť", null).setPositiveButton("Resetovať") { _, _ ->
-                        setSimulator(false); stopSpeech(); store.reset()
-                        data = StudioData(); persist(); render(); announce("Dáta boli resetované")
+            label("Zastaví LIVE a hlas. Vymaže udalosti, nastavenia, pravidlá, body, ciele, históriu a všetky uložené údaje v tomto zariadení.")
+            actionButton("Resetovať všetky dáta", "Resetovať všetky dáta a zastaviť LIVE") {
+                AlertDialog.Builder(activity).setTitle("Resetovať všetky dáta?")
+                    .setMessage("Zastaví LIVE aj čítanie na pozadí a vymaže všetky uložené údaje. Táto akcia sa nedá vrátiť späť.")
+                    .setNegativeButton(TEXT_CANCEL, null)
+                    .setPositiveButton("Resetovať") { _, _ ->
+                        session.resetAll()
+                        liveUsernameInput.setText("")
+                        render()
+                        announce("Dáta boli resetované a LIVE bolo zastavené")
                     }.show()
             }
         }
+    }
+
+    private fun aboutCard() {
         card {
             label("O aplikácii")
-            label("LivePulse Studio · verzia 1.1.2")
-            label("Natívna Android aplikácia pre LIVE chat, pravidlá, udalosti, bodový systém, TTS a simulátor.")
+            label("LivePulse Studio · verzia 1.1.5 (7)")
+            label(getString(R.string.app_signature))
+            label("Natívna slovenská Android aplikácia pre čítanie TikTok LIVE komentárov, veľkých darčekov, pravidlá, body a ciele.")
         }
     }
 
-    private fun addEvent(event: PulseEvent) {
-        data.events.add(0, event)
-        if (data.events.size > 300) data.events.removeAt(data.events.lastIndex)
-        if (event.type == EventType.GIFT && giftDeduplicator.accept(event)) {
-            val giftSound = GiftSoundPolicy.resolve(data.giftSounds, event.giftId, event.giftName)
-            if (giftSound != null) {
-                giftSounds.enqueue(giftSound)
-            } else if (data.giftFallbackEnabled) {
-                giftSounds.enqueue(GiftSoundId.GLASS)
-            }
-        }
-        val points = Scoring.points(event)
-        if (points > 0) data.scores[event.user] = (data.scores[event.user] ?: 0) + points
-        val completed = mutableListOf<String>()
-        data.goals.indices.forEach { index ->
-            val previous = data.goals[index]
-            val next = GoalProgress.apply(previous, event)
-            data.goals[index] = next
-            if (!previous.completed && next.completed) completed.add(next.name)
-        }
-        val matchingRules = data.rules.filter { it.matches(event) }
-        val ruleControlsTts = data.rules.any {
-            it.enabled && it.type == event.type && it.action == RuleAction.TTS
-        }
-        val matchingTtsRule = matchingRules.any { it.action == RuleAction.TTS }
-        val spoken = if (data.ttsEnabled && (!ruleControlsTts || matchingTtsRule)) {
-            TtsPolicy.prepare(eventForSpeech(event), data.settings, lastQueuedTts ?: data.history.firstOrNull())
-        } else null
-        if (spoken != null) {
-            speech.enqueue(spoken)
-            if (event.type == EventType.COMMENT) lastQueuedTts = spoken
-            data.events[0] = event.copy(read = true)
-        }
-        matchingRules.forEach { rule ->
-            when (rule.action) {
-                RuleAction.TTS -> Unit
-                RuleAction.SOUND -> if (data.soundsEnabled) sounds.play(event.type, data.soundVolume)
-                RuleAction.POINTS -> data.scores[event.user] = (data.scores[event.user] ?: 0) + 1
-                RuleAction.NOTICE -> announce("Pravidlo ${rule.name}: ${event.type.label} od ${event.user}")
-            }
-        }
-        if (event.type != EventType.GIFT &&
-            data.soundsEnabled && data.soundMask and (1 shl event.type.ordinal) != 0) {
-            sounds.play(event.type, data.soundVolume)
-        }
-        completed.forEach { name ->
-            announce("Cieľ splnený: $name")
-            if (data.ttsEnabled) TtsPolicy.cleanForSpeech("Cieľ splnený: $name")?.let(speech::enqueue)
-            if (data.soundsEnabled) sounds.play(EventType.GIFT, data.soundVolume)
-        }
-        persist()
-        render()
-    }
+    private fun notificationsAllowed(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    private fun speakEvent(event: PulseEvent) {
-        val text = if (data.ttsEnabled) TtsPolicy.prepare(eventForSpeech(event), data.settings,
-            lastQueuedTts ?: data.history.firstOrNull()) else null
-        if (text == null) announce("Táto udalosť neprešla filtrami hlasu")
-        else {
-            speech.enqueue(text)
-            if (event.type == EventType.COMMENT) lastQueuedTts = text
-            val index = data.events.indexOfFirst { it.id == event.id }
-            if (index >= 0) data.events[index] = event.copy(read = true)
-            persist(); render(); announce("Udalosť pridaná do fronty hlasu")
-        }
-    }
-
-    private fun setSimulator(running: Boolean) {
-        data.simulatorRunning = running
-        if (running) eventSource.start(::addEvent) else eventSource.stop()
-        persist(); render()
-        announce(if (running) "Simulátor spustený" else "Simulátor zastavený")
-    }
-
-    private fun generateRandomEvent() = addEvent(sampleEvent(EventType.entries.random()))
-
-    private fun eventForSpeech(event: PulseEvent) =
-        if (data.readMode == "Stručný" && event.type == EventType.COMMENT) {
-            event.copy(text = event.text.take(120))
-        } else event
-
-    private fun stopSpeech() {
-        speech.stop()
-        lastQueuedTts = null
-    }
-
-    private fun sampleEvent(type: EventType): PulseEvent {
-        val user = users.random()
-        return when (type) {
-            EventType.COMMENT -> PulseEvent(nextId(), type, user, sampleComments.random())
-            EventType.FOLLOW, EventType.SHARE, EventType.LIKE -> PulseEvent(nextId(), type, user)
-            EventType.GIFT -> {
-                val gift = GiftSoundCatalog.defaults.random()
-                PulseEvent(nextId(), type, user, amount = Random.nextInt(10, 301),
-                    messageId = "sim-gift-${nextId()}",
-                    source = "TESTOVACÍ SIMULÁTOR",
-                    giftId = gift.giftId, giftName = gift.giftName,
-                    comboCount = Random.nextInt(1, 5))
-            }
-        }
-    }
+    private data class RuleForm(
+        val name: EditText,
+        val type: Spinner,
+        val condition: Spinner,
+        val value: EditText,
+        val action: Spinner
+    )
 
     private fun editRule(existing: StudioRule?) {
-        val name = EditText(this).apply { hint = "Názov pravidla"; setText(existing?.name ?: "") }
+        val activity = this
+        val name = EditText(this).apply {
+            hint = "Názov pravidla"
+            contentDescription = "Názov pravidla"
+            setText(existing?.name ?: "")
+        }
         val type = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, EventType.entries.map { it.label })
-            setSelection((existing?.type?.ordinal ?: 0))
+            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, EventType.entries.map { it.label })
+            setSelection((existing?.type?.ordinal ?: 0).coerceIn(0, EventType.entries.lastIndex))
+            contentDescription = "Typ udalosti pravidla"
         }
         val condition = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("Každá udalosť", "Kľúčové slovo", "Minimálna hodnota"))
-            setSelection(existing?.condition?.ordinal ?: 0)
+            adapter = ArrayAdapter(
+                activity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("Každá udalosť", "Kľúčové slovo", "Minimálna hodnota")
+            )
+            setSelection((existing?.condition?.ordinal ?: 0).coerceIn(0, RuleCondition.entries.lastIndex))
+            contentDescription = "Podmienka pravidla"
         }
-        val value = EditText(this).apply { hint = "Kľúčové slovo alebo prah"; setText(existing?.value ?: "") }
+        val value = EditText(this).apply {
+            hint = "Kľúčové slovo alebo prah"
+            contentDescription = "Kľúčové slovo alebo prah"
+            setText(existing?.value ?: "")
+        }
         val action = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("Hlas", "Zvuk", "Body", "Oznámenie"))
-            setSelection(existing?.action?.ordinal ?: 0)
+            adapter = ArrayAdapter(
+                activity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("Hlas", "Zvuk", "Body", "Oznámenie")
+            )
+            setSelection((existing?.action?.ordinal ?: 0).coerceIn(0, RuleAction.entries.lastIndex))
+            contentDescription = "Akcia pravidla"
         }
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
-            addView(name); addView(type); addView(condition); addView(value); addView(action)
+            addView(name)
+            addView(type)
+            addView(condition)
+            addView(value)
+            addView(action)
         }
+        val form = RuleForm(name, type, condition, value, action)
         AlertDialog.Builder(this).setTitle(if (existing == null) "Nové pravidlo" else "Upraviť pravidlo")
-            .setView(fields).setNegativeButton("Zrušiť", null)
+            .setView(fields).setNegativeButton(TEXT_CANCEL, null)
             .setPositiveButton("Uložiť", null).create().also { dialog ->
                 dialog.setOnShowListener {
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        val ruleName = name.text.toString().trim()
-                        if (ruleName.isBlank()) { name.error = "Zadaj názov"; return@setOnClickListener }
-                        val selectedCondition = RuleCondition.entries[condition.selectedItemPosition]
-                        val conditionValue = value.text.toString().trim()
-                        if (selectedCondition != RuleCondition.ANY && conditionValue.isBlank()) {
-                            value.error = "Zadaj podmienku"; return@setOnClickListener
-                        }
-                        if (selectedCondition == RuleCondition.MINIMUM && conditionValue.toIntOrNull() == null) {
-                            value.error = "Zadaj číselný prah"; return@setOnClickListener
-                        }
-                        val rule = StudioRule(existing?.id ?: nextId(), ruleName, EventType.entries[type.selectedItemPosition],
-                            selectedCondition, conditionValue,
-                            RuleAction.entries[action.selectedItemPosition], existing?.enabled ?: true)
-                        if (existing == null) data.rules.add(rule) else replaceRule(rule)
-                        persist(); dialog.dismiss(); render()
+                        submitRule(dialog, existing, form)
                     }
                 }
                 dialog.show()
             }
     }
 
+    private fun submitRule(
+        dialog: AlertDialog,
+        existing: StudioRule?,
+        form: RuleForm
+    ) {
+        val name = form.name
+        val ruleName = name.text.toString().trim()
+        if (ruleName.isBlank()) {
+            name.error = "Zadaj názov"
+            name.announceForAccessibility("Zadaj názov pravidla")
+            return
+        }
+        val condition = form.condition
+        val value = form.value
+        val selectedCondition = RuleCondition.entries.getOrNull(condition.selectedItemPosition) ?: RuleCondition.ANY
+        val conditionValue = value.text.toString().trim()
+        if (selectedCondition != RuleCondition.ANY && conditionValue.isBlank()) {
+            value.error = "Zadaj podmienku"
+            return
+        }
+        if (selectedCondition == RuleCondition.MINIMUM && conditionValue.toIntOrNull() == null) {
+            value.error = "Zadaj číselný prah"
+            return
+        }
+        val selectedType = EventType.entries.getOrNull(form.type.selectedItemPosition) ?: EventType.COMMENT
+        val selectedAction = RuleAction.entries.getOrNull(form.action.selectedItemPosition) ?: RuleAction.TTS
+        val rule = StudioRule(
+            existing?.id ?: nextId(),
+            ruleName.take(StudioDataCodec.MAX_NAME),
+            selectedType,
+            selectedCondition,
+            conditionValue.take(StudioDataCodec.MAX_TEXT),
+            selectedAction,
+            existing?.enabled ?: true
+        )
+        if (existing == null) data.rules.add(rule) else replaceRule(rule)
+        session.persist()
+        dialog.dismiss()
+        render()
+    }
+
     private fun editGoal(existing: StudioGoal?) {
-        val name = EditText(this).apply { hint = "Názov cieľa"; setText(existing?.name ?: "") }
+        val activity = this
+        val name = EditText(this).apply {
+            hint = "Názov cieľa"
+            contentDescription = "Názov cieľa"
+            setText(existing?.name ?: "")
+        }
         val kind = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, GoalType.entries.map { it.label })
-            setSelection(existing?.type?.ordinal ?: 0)
+            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, GoalType.entries.map { it.label })
+            setSelection((existing?.type?.ordinal ?: 0).coerceIn(0, GoalType.entries.lastIndex))
+            contentDescription = "Typ cieľa"
         }
         val target = EditText(this).apply {
-            hint = "Cieľová hodnota"; inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = "Cieľová hodnota"
+            contentDescription = "Cieľová hodnota"
+            inputType = InputType.TYPE_CLASS_NUMBER
             setText(existing?.target?.toString() ?: "")
         }
         val fields = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0)
-            addView(name); addView(kind); addView(target)
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(name)
+            addView(kind)
+            addView(target)
         }
         AlertDialog.Builder(this).setTitle(if (existing == null) "Vytvoriť cieľ" else "Upraviť cieľ")
-            .setView(fields).setNegativeButton("Zrušiť", null).setPositiveButton("Uložiť", null)
+            .setView(fields).setNegativeButton(TEXT_CANCEL, null).setPositiveButton("Uložiť", null)
             .create().also { dialog ->
                 dialog.setOnShowListener {
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        val goalName = name.text.toString().trim()
-                        val targetValue = target.text.toString().toIntOrNull()
-                        if (goalName.isBlank()) { name.error = "Zadaj názov"; return@setOnClickListener }
-                        if (targetValue == null || targetValue < 1) { target.error = "Zadaj kladnú hodnotu"; return@setOnClickListener }
-                        val goal = StudioGoal(existing?.id ?: nextId(), goalName, GoalType.entries[kind.selectedItemPosition],
-                            targetValue, existing?.progress?.coerceAtMost(targetValue) ?: 0,
-                            (existing?.progress ?: 0) >= targetValue)
-                        if (existing == null) data.goals.add(goal) else {
-                            val index = data.goals.indexOfFirst { it.id == existing.id }
-                            if (index >= 0) data.goals[index] = goal
-                        }
-                        persist(); dialog.dismiss(); render()
+                        submitGoal(dialog, existing, name, kind, target)
                     }
                 }
                 dialog.show()
             }
+    }
+
+    private fun submitGoal(
+        dialog: AlertDialog,
+        existing: StudioGoal?,
+        name: EditText,
+        kind: Spinner,
+        target: EditText
+    ) {
+        val goalName = name.text.toString().trim()
+        val targetValue = target.text.toString().toIntOrNull()
+        if (goalName.isBlank()) {
+            name.error = "Zadaj názov"
+            return
+        }
+        if (targetValue == null || targetValue < 1) {
+            target.error = "Zadaj kladnú hodnotu"
+            return
+        }
+        val safeTarget = targetValue.coerceAtMost(1_000_000)
+        val progress = (existing?.progress ?: 0).coerceIn(0, safeTarget)
+        val goal = StudioGoal(
+            existing?.id ?: nextId(),
+            goalName.take(StudioDataCodec.MAX_NAME),
+            GoalType.entries.getOrNull(kind.selectedItemPosition) ?: GoalType.FOLLOW,
+            safeTarget,
+            progress,
+            progress >= safeTarget
+        )
+        if (existing == null) {
+            data.goals.add(goal)
+        } else {
+            val index = data.goals.indexOfFirst { it.id == existing.id }
+            if (index >= 0) data.goals[index] = goal
+        }
+        session.persist()
+        dialog.dismiss()
+        render()
     }
 
     private fun replaceRule(rule: StudioRule) {
         val index = data.rules.indexOfFirst { it.id == rule.id }
         if (index >= 0) data.rules[index] = rule
-        persist(); render()
+        session.persist()
+        render()
     }
 
     private fun settingToggle(text: String, checked: Boolean, changed: (Boolean) -> Unit) {
@@ -887,9 +1183,13 @@ class MainActivity : Activity() {
             isChecked = checked
             textSize = 16f
             setTextColor(0xFFE8ECF7.toInt())
-            minHeight = dp(52)
-            contentDescription = text
-            setOnCheckedChangeListener { _, value -> changed(value); persist() }
+            minHeight = dp(56)
+            contentDescription = "$text: ${if (checked) "zapnuté" else "vypnuté"}"
+            setOnCheckedChangeListener { view, value ->
+                view.contentDescription = "$text: ${if (value) "zapnuté" else "vypnuté"}"
+                changed(value)
+                session.persist()
+            }
         }
         currentContainer.addView(control)
     }
@@ -897,11 +1197,11 @@ class MainActivity : Activity() {
     private fun progressBar(goal: StudioGoal) {
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = goal.target.coerceAtLeast(1)
-            progress = goal.progress
+            progress = goal.progress.coerceIn(0, max)
             contentDescription = "Pokrok cieľa ${goal.name}: ${goal.progress} z ${goal.target}"
             setPadding(0, dp(8), 0, dp(8))
         }
-        currentContainer.addView(bar, LinearLayout.LayoutParams(-1, dp(28)))
+        currentContainer.addView(bar, LinearLayout.LayoutParams(-1, dp(32)))
     }
 
     private fun seekBar(value: Int, max: Int, description: String, changed: (Int) -> Unit) {
@@ -909,6 +1209,7 @@ class MainActivity : Activity() {
             this.max = max.coerceAtLeast(1)
             progress = value.coerceIn(0, this.max)
             contentDescription = "$description: $progress"
+            minimumHeight = dp(56)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
@@ -919,10 +1220,15 @@ class MainActivity : Activity() {
                     if (fromUser) seekBar?.contentDescription = "$description: $progress"
                 }
             })
-        }, LinearLayout.LayoutParams(-1, dp(52)))
+        }, LinearLayout.LayoutParams(-1, dp(56)))
     }
 
-    private fun card(title: String? = null, subtitle: String? = null, weight: Float = 0f, content: (LinearLayout.() -> Unit)? = null) {
+    private fun card(
+        title: String? = null,
+        subtitle: String? = null,
+        weight: Float = 0f,
+        content: (LinearLayout.() -> Unit)? = null
+    ) {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -953,8 +1259,6 @@ class MainActivity : Activity() {
         currentContainer = previous
     }
 
-    private fun horizontal() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-
     private fun label(text: String) {
         currentContainer.addView(labelView(text, 15f, 0xFFD8DFEF.toInt()).apply {
             setPadding(dp(3), dp(4), dp(3), dp(4))
@@ -976,6 +1280,9 @@ class MainActivity : Activity() {
             setTextColor(0xFFFFFFFF.toInt())
             setPadding(dp(2), dp(12), dp(2), dp(7))
             contentDescription = text
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                isAccessibilityHeading = true
+            }
         })
     }
 
@@ -993,41 +1300,46 @@ class MainActivity : Activity() {
         Button(this).apply {
             this.text = text
             contentDescription = description
-            minHeight = dp(48)
-            setOnClickListener { click() }
+            minHeight = dp(56)
+            textSize = 15f
+            setOnClickListener { runCatching { click() } }
         }
 
-    private fun actionButton(text: String, click: () -> Unit) {
-        val control = button(text, text, click)
+    private fun actionButton(text: String, description: String = text, click: () -> Unit) {
+        val control = button(text, description, click)
         control.setTextColor(0xFF101727.toInt())
         val width = if (currentContainer.orientation == LinearLayout.HORIZONTAL) 0 else -1
-        currentContainer.addView(control, LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT,
-            if (width == 0) 1f else 0f))
+        currentContainer.addView(
+            control,
+            LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT, if (width == 0) 1f else 0f)
+        )
     }
 
-    private fun formatTime(time: Long) = SimpleDateFormat("HH:mm:ss", Locale.forLanguageTag("sk-SK")).format(Date(time))
-    private fun countType(type: EventType) = data.events.count { it.type == type }
-    private fun nextId() = System.currentTimeMillis() * 1000 + Random.nextLong(1000)
-    private fun persist() = store.save(data)
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    private fun formatTime(time: Long): String =
+        SimpleDateFormat("HH:mm:ss", Locale.forLanguageTag("sk-SK")).format(Date(time))
+
+    private fun countType(type: EventType): Int = data.events.count { it.type == type }
+
+    private fun nextId(): Long = System.currentTimeMillis() * 1000 + Random.nextLong(1000)
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     private fun announce(text: String) {
-        statusView.announceForAccessibility(text)
-        Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+        runCatching {
+            statusView.announceForAccessibility(text)
+            Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+        }
     }
 
-    override fun onDestroy() {
-        liveConnection.stop()
-        eventSource.stop()
-        giftSounds.clear()
-        data.simulatorRunning = false
-        persist()
-        speech.close()
-        sounds.close()
-        super.onDestroy()
+    /**
+     * Activity request code constants.
+     */
+    companion object {
+        private const val REQUEST_NOTIFICATIONS = 3001
     }
 }
 
-private fun RuleCondition.labelFor(value: String) = when (this) {
+private fun RuleCondition.labelFor(value: String): String = when (this) {
     RuleCondition.ANY -> "každá udalosť"
     RuleCondition.KEYWORD -> "obsahuje „$value“"
     RuleCondition.MINIMUM -> "hodnota ≥ $value"

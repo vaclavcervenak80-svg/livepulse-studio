@@ -1,33 +1,120 @@
 package sk.livepulse.studio
 
-import android.util.Log
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONException
+import okhttp3.Response
 import org.json.JSONObject
-import java.io.IOException
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpCookie
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.random.Random
+
+private const val HEADER_USER_AGENT = "User-Agent"
+private const val HEADER_REFERER = "Referer"
+private const val HEADER_ACCEPT_LANGUAGE = "Accept-Language"
+private const val HEADER_ACCEPT = "Accept"
+private const val HEADER_COOKIE = "Cookie"
+private const val HEADER_SET_COOKIE = "Set-Cookie"
+private const val TIKTOK_HOME_URL = "https://www.tiktok.com/"
+private const val TIKTOK_USER_URL = "https://www.tiktok.com/@"
+private const val TIKTOK_LIVE_SUFFIX = "/live"
+private const val TIKTOK_HTML_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+private const val TIKTOK_JSON_ACCEPT = "application/json, text/plain, */*"
+private const val ERROR_NETWORK = "network"
+private const val ERROR_BODY_TOO_LARGE = "body_too_large"
+private const val ERROR_RESPONSE = "response_error"
+private const val ERROR_HTTP_PREFIX = "http_"
+private const val ROUTE_HTML_LIVE = "html-live"
+private const val ROUTE_HTML_PROFILE = "html-profile"
+
+private const val PARAM_AID = "aid"
+private const val VALUE_AID = "1988"
+private const val PARAM_APP_NAME = "app_name"
+private const val VALUE_APP_NAME = "tiktok_web"
+private const val PARAM_DEVICE_PLATFORM = "device_platform"
+private const val VALUE_WEB = "web"
+private const val VALUE_WEB_PC = "web_pc"
+private const val PARAM_APP_LANGUAGE = "app_language"
+private const val PARAM_BROWSER_LANGUAGE = "browser_language"
+private const val PARAM_BROWSER_NAME = "browser_name"
+private const val VALUE_MOZILLA = "Mozilla"
+private const val PARAM_BROWSER_ONLINE = "browser_online"
+private const val VALUE_TRUE = "true"
+private const val VALUE_ONE = "1"
+private const val ROOM_ID_NONE = "0"
+private const val PARAM_BROWSER_PLATFORM = "browser_platform"
+private const val VALUE_LINUX_X86 = "Linux x86_64"
+private const val PARAM_COOKIE_ENABLED = "cookie_enabled"
+private const val PARAM_SCREEN_HEIGHT = "screen_height"
+private const val VALUE_SCREEN_HEIGHT = "1080"
+private const val PARAM_SCREEN_WIDTH = "screen_width"
+private const val VALUE_SCREEN_WIDTH = "1920"
+private const val PARAM_TZ_NAME = "tz_name"
+private const val PARAM_WEBCAST_LANGUAGE = "webcast_language"
+private const val PARAM_ROOM_ID = "room_id"
+private const val COOKIE_TTWID = "ttwid"
+
+private const val KEY_STATUS_CODE = "statusCode"
+private const val KEY_DATA = "data"
+private const val KEY_USER = "user"
+private const val KEY_LIVE_ROOM = "liveRoom"
+private const val KEY_ROOM_ID = "roomId"
+private const val KEY_STATUS = "status"
+private const val KEY_ID = "id"
+
+/**
+ * Tracks the currently running OkHttp call so it can be cancelled across threads.
+ */
+class CallTracker {
+    @Volatile
+    private var cancelled = false
+    private val activeCall = AtomicReference<Call?>(null)
+
+    /** Stores the active call and cancels it immediately when already cancelled. */
+    fun track(call: Call) {
+        activeCall.set(call)
+        if (cancelled) {
+            activeCall.getAndSet(null)?.cancel()
+        }
+    }
+
+    /** Clears the tracked call when it matches the given call. */
+    fun clear(call: Call) {
+        activeCall.compareAndSet(call, null)
+    }
+
+    /** Marks the tracker cancelled and cancels any active call. */
+    fun cancel() {
+        cancelled = true
+        activeCall.getAndSet(null)?.cancel()
+    }
+
+    /** Returns true when cancellation has been requested. */
+    fun isCancelled(): Boolean = cancelled
+}
 
 /**
  * Keyless direct TikTok LIVE resolver and WebSocket URL builder.
  *
  * Adapted from PirateTok/live-java (0BSD license, Copyright (C) 2026 Zmole Cristian) with
- * multi-route room discovery fallback and CDN rotation. No API keys, no signing server,
- * no connector backend, and no TikTok login required.
+ * multi-route room discovery fallback and CDN rotation. Direct username-only access
+ * without stored credentials or an account login.
  */
 object TikTokWebcastClient {
-    private const val TAG = "LivePulseLive"
-
     private const val STATUS_USER_NOT_FOUND = 19881007L
     private const val STATUS_AGE_RESTRICTED = 4003110L
     private const val STATUS_PROFILE_PRIVATE = 10222L
     private const val STATUS_PROFILE_NOT_FOUND_1 = 10221L
     private const val STATUS_PROFILE_NOT_FOUND_2 = 10223L
     private const val LIVE_STATUS_ON_AIR = 2L
+    private const val MAX_JSON_BODY_BYTES = 512 * 1024
+    private const val MAX_HTML_BODY_BYTES = 2 * 1024 * 1024
+    private const val READ_BUFFER_BYTES = 8192
 
     private const val SIGI_MARKER = "id=\"__UNIVERSAL_DATA_FOR_REHYDRATION__\""
     const val TTWID_FETCH_ATTEMPTS = 8
@@ -36,6 +123,7 @@ object TikTokWebcastClient {
     const val STALE_TIMEOUT_MS = 60_000L
     const val WATCHDOG_TICK_MS = 5_000L
 
+    /** Ordered TikTok WebSocket CDN hosts used for rotation. */
     val CDN_HOSTS = listOf(
         "webcast-ws.eu.tiktok.com",
         "webcast-ws.tiktok.com",
@@ -51,7 +139,11 @@ object TikTokWebcastClient {
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     )
 
+    /**
+     * Result of resolving a TikTok username to a live room.
+     */
     sealed interface RoomResolution {
+        /** Resolved an active LIVE room. */
         data class Online(
             val roomId: String,
             val anchorId: String = "",
@@ -59,19 +151,34 @@ object TikTokWebcastClient {
             val route: String = ""
         ) : RoomResolution
 
+        /** The user exists but is not currently live. */
         data object NotLive : RoomResolution
+
+        /** The TikTok user does not exist. */
         data object UserNotFound : RoomResolution
+
+        /** A retryable network or resolver failure occurred. */
         data class TransientError(val reason: String) : RoomResolution
     }
 
+    /**
+     * Result of checking webcast room info for a candidate room.
+     */
     internal sealed interface RoomInfoCheck {
+        /** Room info confirms the room is live. */
         data object Online : RoomInfoCheck
+
+        /** Room info confirms the room is offline. */
         data object NotLive : RoomInfoCheck
+
+        /** Room info could not confirm either state. */
         data object Unknown : RoomInfoCheck
     }
 
+    /** Returns a randomized desktop browser user agent. */
     fun randomUserAgent(): String = USER_AGENTS[Random.nextInt(USER_AGENTS.size)]
 
+    /** Returns the current system language and region with safe defaults. */
     fun systemLocale(): Pair<String, String> {
         val loc = Locale.getDefault()
         val lang = loc.language?.takeIf { it.length >= 2 }?.lowercase(Locale.ROOT) ?: "sk"
@@ -79,10 +186,21 @@ object TikTokWebcastClient {
         return lang to region
     }
 
+    /** Returns the current IANA timezone or the Bratislava fallback. */
     fun systemTimezone(): String =
         TimeZone.getDefault().id?.takeIf { it.isNotBlank() } ?: "Europe/Bratislava"
 
+    /** Builds an Accept-Language header value from language and region. */
     fun acceptLanguage(lang: String, region: String): String = "$lang-$region,$lang;q=0.9"
+
+    private fun browserLanguage(lang: String, region: String): String = "$lang-$region"
+
+    private fun livePageUrl(username: String): String =
+        "$TIKTOK_USER_URL${urlEncode(username)}$TIKTOK_LIVE_SUFFIX"
+
+    private fun profilePageUrl(username: String): String = "$TIKTOK_USER_URL${urlEncode(username)}"
+
+    private fun httpError(code: Int): String = "$ERROR_HTTP_PREFIX$code"
 
     /**
      * Resolves a TikTok username to an active live room ID trying multiple keyless routes:
@@ -94,49 +212,50 @@ object TikTokWebcastClient {
         client: OkHttpClient,
         username: String,
         userAgent: String,
-        isCancelled: () -> Boolean = { false }
+        isCancelled: () -> Boolean = { false },
+        callTracker: CallTracker? = null
     ): RoomResolution {
         val (lang, region) = systemLocale()
         val errors = mutableListOf<String>()
+        val cancelled = { isCancelled() || callTracker?.isCancelled() == true }
 
-        if (!isCancelled()) {
-            val apiResult = fetchViaApiLiveRoom(client, username, userAgent, lang, region)
-            Log.d(TAG, "Route api-live/user/room for $username -> $apiResult")
+        if (!cancelled()) {
+            val apiResult = fetchViaApiLiveRoom(client, username, userAgent, lang, region, callTracker)
             when (apiResult) {
                 is RoomResolution.Online, RoomResolution.NotLive, RoomResolution.UserNotFound -> return apiResult
                 is RoomResolution.TransientError -> errors.add("api-live:${apiResult.reason}")
             }
         }
 
-        if (!isCancelled()) {
+        if (!cancelled()) {
             val liveHtmlResult = fetchViaHtmlPage(
                 client = client,
-                url = "https://www.tiktok.com/@${urlEncode(username)}/live",
-                routeName = "html-live",
+                url = livePageUrl(username),
+                routeName = ROUTE_HTML_LIVE,
                 userAgent = userAgent,
                 lang = lang,
-                region = region
+                region = region,
+                callTracker = callTracker
             )
-            Log.d(TAG, "Route @user/live for $username -> $liveHtmlResult")
             when (liveHtmlResult) {
-                is RoomResolution.Online -> return confirmIfNeeded(client, liveHtmlResult, userAgent, lang, region)
+                is RoomResolution.Online -> return confirmIfNeeded(client, liveHtmlResult, userAgent, lang, region, callTracker)
                 RoomResolution.NotLive, RoomResolution.UserNotFound -> return liveHtmlResult
                 is RoomResolution.TransientError -> errors.add("html-live:${liveHtmlResult.reason}")
             }
         }
 
-        if (!isCancelled()) {
+        if (!cancelled()) {
             val profileHtmlResult = fetchViaHtmlPage(
                 client = client,
-                url = "https://www.tiktok.com/@${urlEncode(username)}",
-                routeName = "html-profile",
+                url = profilePageUrl(username),
+                routeName = ROUTE_HTML_PROFILE,
                 userAgent = userAgent,
                 lang = lang,
-                region = region
+                region = region,
+                callTracker = callTracker
             )
-            Log.d(TAG, "Route @user for $username -> $profileHtmlResult")
             when (profileHtmlResult) {
-                is RoomResolution.Online -> return confirmIfNeeded(client, profileHtmlResult, userAgent, lang, region)
+                is RoomResolution.Online -> return confirmIfNeeded(client, profileHtmlResult, userAgent, lang, region, callTracker)
                 RoomResolution.NotLive, RoomResolution.UserNotFound -> return profileHtmlResult
                 is RoomResolution.TransientError -> errors.add("html-profile:${profileHtmlResult.reason}")
             }
@@ -150,13 +269,34 @@ object TikTokWebcastClient {
         candidate: RoomResolution.Online,
         userAgent: String,
         lang: String,
-        region: String
+        region: String,
+        callTracker: CallTracker?
     ): RoomResolution {
-        // html-live already checks explicit liveStatus when present; confirm html-profile candidates via room/info.
-        if (candidate.route == "html-live") return candidate
-        return when (checkRoomInfo(client, candidate.roomId, userAgent, lang, region, candidate.ttwid)) {
+        if (candidate.route == ROUTE_HTML_LIVE) return candidate
+        return when (checkRoomInfo(client, candidate.roomId, userAgent, lang, region, candidate.ttwid, callTracker)) {
             RoomInfoCheck.NotLive -> RoomResolution.NotLive
             RoomInfoCheck.Online, RoomInfoCheck.Unknown -> candidate
+        }
+    }
+
+    private fun executeRequest(
+        client: OkHttpClient,
+        request: Request,
+        callTracker: CallTracker?
+    ): Response? {
+        val call = client.newCall(request)
+        callTracker?.track(call)
+        return try {
+            if (callTracker?.isCancelled() == true) {
+                call.cancel()
+                null
+            } else {
+                call.execute()
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            callTracker?.clear(call)
         }
     }
 
@@ -165,14 +305,15 @@ object TikTokWebcastClient {
         username: String,
         userAgent: String,
         lang: String,
-        region: String
+        region: String,
+        callTracker: CallTracker?
     ): RoomResolution {
         val params = linkedMapOf(
-            "aid" to "1988",
-            "app_name" to "tiktok_web",
-            "device_platform" to "web_pc",
-            "app_language" to lang,
-            "browser_language" to "$lang-$region",
+            PARAM_AID to VALUE_AID,
+            PARAM_APP_NAME to VALUE_APP_NAME,
+            PARAM_DEVICE_PLATFORM to VALUE_WEB_PC,
+            PARAM_APP_LANGUAGE to lang,
+            PARAM_BROWSER_LANGUAGE to browserLanguage(lang, region),
             "region" to region,
             "user_is_login" to "false",
             "sourceType" to "54",
@@ -182,26 +323,28 @@ object TikTokWebcastClient {
         val url = "https://www.tiktok.com/api-live/user/room?${encodeParams(params)}"
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", userAgent)
-            .header("Referer", "https://www.tiktok.com/")
-            .header("Accept", "application/json, text/plain, */*")
-            .header("Accept-Language", acceptLanguage(lang, region))
+            .header(HEADER_USER_AGENT, userAgent)
+            .header(HEADER_REFERER, TIKTOK_HOME_URL)
+            .header(HEADER_ACCEPT, TIKTOK_JSON_ACCEPT)
+            .header(HEADER_ACCEPT_LANGUAGE, acceptLanguage(lang, region))
             .get()
             .build()
+        val response = executeRequest(client, req, callTracker) ?: return RoomResolution.TransientError(ERROR_NETWORK)
         return try {
-            client.newCall(req).execute().use { resp ->
-                val ttwid = extractTtwidFromHeaders(resp.headers("Set-Cookie"))
-                val body = resp.body?.string().orEmpty()
+            response.use { resp ->
+                val ttwid = extractTtwidFromHeaders(resp.headers(HEADER_SET_COOKIE))
                 if (resp.code == 403 || resp.code == 429) {
-                    return RoomResolution.TransientError("http_${resp.code}")
+                    return RoomResolution.TransientError(httpError(resp.code))
                 }
+                val body = readLimitedBody(resp, MAX_JSON_BODY_BYTES)
+                    ?: return RoomResolution.TransientError(ERROR_BODY_TOO_LARGE)
                 if (!resp.isSuccessful && body.isBlank()) {
-                    return RoomResolution.TransientError("http_${resp.code}")
+                    return RoomResolution.TransientError(httpError(resp.code))
                 }
                 parseApiLiveRoomJson(body, resp.code, ttwid)
             }
-        } catch (ex: IOException) {
-            RoomResolution.TransientError(ex.javaClass.simpleName)
+        } catch (_: Exception) {
+            RoomResolution.TransientError(ERROR_RESPONSE)
         }
     }
 
@@ -211,30 +354,33 @@ object TikTokWebcastClient {
         routeName: String,
         userAgent: String,
         lang: String,
-        region: String
+        region: String,
+        callTracker: CallTracker?
     ): RoomResolution {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", userAgent)
-            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            .header("Accept-Language", acceptLanguage(lang, region))
-            .header("Referer", "https://www.tiktok.com/")
+            .header(HEADER_USER_AGENT, userAgent)
+            .header(HEADER_ACCEPT, TIKTOK_HTML_ACCEPT)
+            .header(HEADER_ACCEPT_LANGUAGE, acceptLanguage(lang, region))
+            .header(HEADER_REFERER, TIKTOK_HOME_URL)
             .get()
             .build()
+        val response = executeRequest(client, req, callTracker) ?: return RoomResolution.TransientError(ERROR_NETWORK)
         return try {
-            client.newCall(req).execute().use { resp ->
-                val ttwid = extractTtwidFromHeaders(resp.headers("Set-Cookie"))
-                val html = resp.body?.string().orEmpty()
+            response.use { resp ->
+                val ttwid = extractTtwidFromHeaders(resp.headers(HEADER_SET_COOKIE))
                 if (resp.code == 403 || resp.code == 429) {
-                    return RoomResolution.TransientError("http_${resp.code}")
+                    return RoomResolution.TransientError(httpError(resp.code))
                 }
                 if (resp.code == 404) {
                     return RoomResolution.UserNotFound
                 }
+                val html = readLimitedBody(resp, MAX_HTML_BODY_BYTES)
+                    ?: return RoomResolution.TransientError(ERROR_BODY_TOO_LARGE)
                 parseSigiHtml(html, ttwid, routeName)
             }
-        } catch (ex: IOException) {
-            RoomResolution.TransientError(ex.javaClass.simpleName)
+        } catch (_: Exception) {
+            RoomResolution.TransientError(ERROR_RESPONSE)
         }
     }
 
@@ -244,79 +390,86 @@ object TikTokWebcastClient {
         userAgent: String,
         lang: String,
         region: String,
-        ttwid: String?
+        ttwid: String?,
+        callTracker: CallTracker?
     ): RoomInfoCheck {
         val params = linkedMapOf(
-            "aid" to "1988",
-            "app_name" to "tiktok_web",
-            "device_platform" to "web_pc",
-            "app_language" to lang,
-            "browser_language" to "$lang-$region",
-            "browser_name" to "Mozilla",
-            "browser_online" to "true",
-            "browser_platform" to "Linux x86_64",
-            "cookie_enabled" to "true",
-            "screen_height" to "1080",
-            "screen_width" to "1920",
-            "tz_name" to systemTimezone(),
-            "webcast_language" to lang,
-            "room_id" to roomId
+            PARAM_AID to VALUE_AID,
+            PARAM_APP_NAME to VALUE_APP_NAME,
+            PARAM_DEVICE_PLATFORM to VALUE_WEB_PC,
+            PARAM_APP_LANGUAGE to lang,
+            PARAM_BROWSER_LANGUAGE to browserLanguage(lang, region),
+            PARAM_BROWSER_NAME to VALUE_MOZILLA,
+            PARAM_BROWSER_ONLINE to VALUE_TRUE,
+            PARAM_BROWSER_PLATFORM to VALUE_LINUX_X86,
+            PARAM_COOKIE_ENABLED to VALUE_TRUE,
+            PARAM_SCREEN_HEIGHT to VALUE_SCREEN_HEIGHT,
+            PARAM_SCREEN_WIDTH to VALUE_SCREEN_WIDTH,
+            PARAM_TZ_NAME to systemTimezone(),
+            PARAM_WEBCAST_LANGUAGE to lang,
+            PARAM_ROOM_ID to roomId
         )
         val url = "https://webcast.tiktok.com/webcast/room/info/?${encodeParams(params)}"
         val builder = Request.Builder()
             .url(url)
-            .header("User-Agent", userAgent)
-            .header("Referer", "https://www.tiktok.com/")
-            .header("Accept-Language", acceptLanguage(lang, region))
+            .header(HEADER_USER_AGENT, userAgent)
+            .header(HEADER_REFERER, TIKTOK_HOME_URL)
+            .header(HEADER_ACCEPT_LANGUAGE, acceptLanguage(lang, region))
             .get()
         if (!ttwid.isNullOrBlank()) {
-            builder.header("Cookie", "ttwid=$ttwid")
+            builder.header(HEADER_COOKIE, "$COOKIE_TTWID=$ttwid")
         }
+        val response = executeRequest(client, builder.build(), callTracker) ?: return RoomInfoCheck.Unknown
         return try {
-            client.newCall(builder.build()).execute().use { resp ->
+            response.use { resp ->
                 if (!resp.isSuccessful) return RoomInfoCheck.Unknown
-                parseRoomInfoJson(resp.body?.string().orEmpty())
+                val body = readLimitedBody(resp, MAX_JSON_BODY_BYTES) ?: return RoomInfoCheck.Unknown
+                parseRoomInfoJson(body)
             }
-        } catch (_: IOException) {
+        } catch (_: Exception) {
             RoomInfoCheck.Unknown
         }
     }
 
+    /**
+     * Fetches a TikTok `ttwid` cookie using rotating home and live URLs.
+     */
     fun fetchTtwid(
         client: OkHttpClient,
         userAgent: String,
         username: String = "",
         attempts: Int = TTWID_FETCH_ATTEMPTS,
         retryDelayMs: Long = TTWID_RETRY_DELAY_MS,
-        isCancelled: () -> Boolean = { false }
+        isCancelled: () -> Boolean = { false },
+        callTracker: CallTracker? = null
     ): String? {
         val urls = buildList {
-            add("https://www.tiktok.com/")
+            add(TIKTOK_HOME_URL)
             if (username.isNotBlank()) {
-                add("https://www.tiktok.com/@${urlEncode(username)}/live")
+                add(livePageUrl(username))
             }
         }
         val (lang, region) = systemLocale()
-        for (attempt in 1..attempts.coerceAtLeast(1)) {
-            if (isCancelled()) return null
+        val totalAttempts = attempts.coerceAtLeast(1)
+        for (attempt in 1..totalAttempts) {
+            if (isCancelled() || callTracker?.isCancelled() == true) return null
             val target = urls[(attempt - 1) % urls.size]
             val req = Request.Builder()
                 .url(target)
-                .header("User-Agent", userAgent)
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                .header("Accept-Language", acceptLanguage(lang, region))
+                .header(HEADER_USER_AGENT, userAgent)
+                .header(HEADER_ACCEPT, TIKTOK_HTML_ACCEPT)
+                .header(HEADER_ACCEPT_LANGUAGE, acceptLanguage(lang, region))
                 .get()
                 .build()
-            try {
-                client.newCall(req).execute().use { resp ->
-                    val ttwid = extractTtwidFromHeaders(resp.headers("Set-Cookie"))
+            val response = executeRequest(client, req, callTracker)
+            if (response != null) {
+                response.use { resp ->
+                    val ttwid = extractTtwidFromHeaders(resp.headers(HEADER_SET_COOKIE))
                     if (!ttwid.isNullOrBlank()) return ttwid
-                    Log.d(TAG, "No ttwid cookie on attempt $attempt ($target, HTTP ${resp.code})")
                 }
-            } catch (ex: IOException) {
-                Log.w(TAG, "ttwid fetch failed on attempt $attempt: ${ex.javaClass.simpleName}")
             }
-            if (attempt < attempts && retryDelayMs > 0L && !isCancelled()) {
+            val cancelledForRetry = isCancelled() || callTracker?.isCancelled() == true
+            if (shouldWaitBeforeRetry(attempt, totalAttempts, retryDelayMs, cancelledForRetry)) {
                 try {
                     Thread.sleep(retryDelayMs)
                 } catch (_: InterruptedException) {
@@ -328,14 +481,29 @@ object TikTokWebcastClient {
         return null
     }
 
+    private fun shouldWaitBeforeRetry(
+        attempt: Int,
+        totalAttempts: Int,
+        retryDelayMs: Long,
+        cancelled: Boolean
+    ): Boolean {
+        if (cancelled) return false
+        if (retryDelayMs <= 0L) return false
+        return attempt < totalAttempts
+    }
+
+    /**
+     * Parses the public API live-room JSON response into a room resolution.
+     */
     fun parseApiLiveRoomJson(body: String, httpStatus: Int, ttwid: String? = null): RoomResolution {
         if (body.isBlank()) return RoomResolution.TransientError("empty_http_$httpStatus")
+        if (body.length > MAX_JSON_BODY_BYTES) return RoomResolution.TransientError(ERROR_BODY_TOO_LARGE)
         val root = try {
             JSONObject(body)
-        } catch (_: JSONException) {
+        } catch (_: Exception) {
             return RoomResolution.TransientError("non_json_http_$httpStatus")
         }
-        val statusCode = root.optLong("statusCode", Long.MIN_VALUE)
+        val statusCode = root.optLong(KEY_STATUS_CODE, Long.MIN_VALUE)
         if (statusCode == STATUS_USER_NOT_FOUND) return RoomResolution.UserNotFound
         if (statusCode != 0L) {
             return if (statusCode == Long.MIN_VALUE) {
@@ -344,58 +512,61 @@ object TikTokWebcastClient {
                 RoomResolution.TransientError("api_status_$statusCode")
             }
         }
-        val data = root.optJSONObject("data") ?: return RoomResolution.TransientError("missing_data")
-        val user = data.optJSONObject("user") ?: JSONObject()
-        val liveRoom = data.optJSONObject("liveRoom") ?: JSONObject()
-        val roomId = user.optString("roomId", "").trim()
-        if (roomId.isBlank() || roomId == "0") return RoomResolution.NotLive
+        val data = root.optJSONObject(KEY_DATA) ?: return RoomResolution.TransientError("missing_data")
+        val user = data.optJSONObject(KEY_USER) ?: JSONObject()
+        val liveRoom = data.optJSONObject(KEY_LIVE_ROOM) ?: JSONObject()
+        val roomId = safeText(user, KEY_ROOM_ID)
+        if (roomId.isBlank() || roomId == ROOM_ID_NONE) return RoomResolution.NotLive
 
-        val liveStatus = liveRoom.optLong("status", -1L)
-        val userStatus = user.optLong("status", -1L)
+        val liveStatus = liveRoom.optLong(KEY_STATUS, -1L)
+        val userStatus = user.optLong(KEY_STATUS, -1L)
         if (liveStatus != LIVE_STATUS_ON_AIR && userStatus != LIVE_STATUS_ON_AIR) {
             return RoomResolution.NotLive
         }
         return RoomResolution.Online(
             roomId = roomId,
-            anchorId = user.optString("id", "").trim(),
+            anchorId = safeText(user, KEY_ID),
             ttwid = ttwid,
             route = "api-live/user/room"
         )
     }
 
+    /**
+     * Parses TikTok page HTML rehydration JSON for live or profile room data.
+     */
     fun parseSigiHtml(
         html: String,
         ttwid: String? = null,
         routeName: String = "html"
     ): RoomResolution {
+        if (html.isBlank()) return RoomResolution.TransientError("empty_html")
+        if (html.length > MAX_HTML_BODY_BYTES) return RoomResolution.TransientError(ERROR_BODY_TOO_LARGE)
         val jsonBlob = extractSigiJson(html) ?: return RoomResolution.TransientError("missing_rehydration_json")
         val root = try {
             JSONObject(jsonBlob)
-        } catch (_: JSONException) {
+        } catch (_: Exception) {
             return RoomResolution.TransientError("invalid_rehydration_json")
         }
         val scope = root.optJSONObject("__DEFAULT_SCOPE__")
             ?: return RoomResolution.TransientError("missing_default_scope")
 
-        // Prefer live-detail when present (/@username/live).
         val liveDetail = scope.optJSONObject("webapp.live-detail")
         if (liveDetail != null) {
-            val statusCode = liveDetail.optLong("statusCode", 0L)
-            if (statusCode == STATUS_PROFILE_NOT_FOUND_1 || statusCode == STATUS_PROFILE_NOT_FOUND_2) {
+            val statusCode = liveDetail.optLong(KEY_STATUS_CODE, 0L)
+            if (statusCode == STATUS_PROFILE_NOT_FOUND_1 || statusCode == STATUS_PROFILE_NOT_FOUND_2 ||
+                statusCode == STATUS_USER_NOT_FOUND) {
                 return RoomResolution.UserNotFound
             }
             val liveInfo = liveDetail.optJSONObject("liveRoomUserInfo")
-            val userObj = liveInfo?.optJSONObject("user")
-            val liveRoomObj = liveInfo?.optJSONObject("liveRoom")
-            val roomId = (userObj?.optString("roomId", "").orEmpty())
-                .ifBlank { liveRoomObj?.optString("roomId", "").orEmpty() }
-                .trim()
-            val status = liveRoomObj?.optLong("status", userObj?.optLong("status", -1L) ?: -1L) ?: -1L
-            if (roomId.isBlank() || roomId == "0") return RoomResolution.NotLive
+            val userObj = liveInfo?.optJSONObject(KEY_USER)
+            val liveRoomObj = liveInfo?.optJSONObject(KEY_LIVE_ROOM)
+            val roomId = safeText(userObj, KEY_ROOM_ID).ifBlank { safeText(liveRoomObj, KEY_ROOM_ID) }
+            val status = liveRoomObj?.optLong(KEY_STATUS, userObj?.optLong(KEY_STATUS, -1L) ?: -1L) ?: -1L
+            if (roomId.isBlank() || roomId == ROOM_ID_NONE) return RoomResolution.NotLive
             if (status != -1L && status != LIVE_STATUS_ON_AIR) return RoomResolution.NotLive
             return RoomResolution.Online(
                 roomId = roomId,
-                anchorId = userObj?.optString("id", "").orEmpty().trim(),
+                anchorId = safeText(userObj, KEY_ID),
                 ttwid = ttwid,
                 route = routeName
             )
@@ -403,39 +574,42 @@ object TikTokWebcastClient {
 
         val userDetail = scope.optJSONObject("webapp.user-detail")
             ?: return RoomResolution.TransientError("missing_user_detail")
-        val statusCode = userDetail.optLong("statusCode", -1L)
+        val statusCode = userDetail.optLong(KEY_STATUS_CODE, -1L)
         if (statusCode == STATUS_PROFILE_PRIVATE) return RoomResolution.NotLive
-        if (statusCode == STATUS_PROFILE_NOT_FOUND_1 || statusCode == STATUS_PROFILE_NOT_FOUND_2) {
+        if (statusCode == STATUS_PROFILE_NOT_FOUND_1 || statusCode == STATUS_PROFILE_NOT_FOUND_2 ||
+            statusCode == STATUS_USER_NOT_FOUND) {
             return RoomResolution.UserNotFound
         }
         if (statusCode != 0L) return RoomResolution.TransientError("profile_status_$statusCode")
         val userInfo = userDetail.optJSONObject("userInfo")
             ?: return RoomResolution.TransientError("missing_user_info")
-        val user = userInfo.optJSONObject("user")
+        val user = userInfo.optJSONObject(KEY_USER)
             ?: return RoomResolution.TransientError("missing_user")
-        val roomId = user.optString("roomId", "").trim()
-        if (roomId.isBlank() || roomId == "0") return RoomResolution.NotLive
+        val roomId = safeText(user, KEY_ROOM_ID)
+        if (roomId.isBlank() || roomId == ROOM_ID_NONE) return RoomResolution.NotLive
         return RoomResolution.Online(
             roomId = roomId,
-            anchorId = user.optString("id", "").trim(),
+            anchorId = safeText(user, KEY_ID),
             ttwid = ttwid,
             route = routeName
         )
     }
 
+    /**
+     * Parses webcast room-info JSON into an online, offline or unknown result.
+     */
     internal fun parseRoomInfoJson(body: String): RoomInfoCheck {
-        if (body.isBlank()) return RoomInfoCheck.Unknown
+        if (body.isBlank() || body.length > MAX_JSON_BODY_BYTES) return RoomInfoCheck.Unknown
         val root = try {
             JSONObject(body)
-        } catch (_: JSONException) {
+        } catch (_: Exception) {
             return RoomInfoCheck.Unknown
         }
-        val statusCode = root.optLong("status_code", -1L)
-        // Age-restricted rooms still stream events over WSS without login cookies.
+        val statusCode = root.optLong("status_code", root.optLong(KEY_STATUS_CODE, -1L))
         if (statusCode == STATUS_AGE_RESTRICTED) return RoomInfoCheck.Online
         if (statusCode != 0L) return RoomInfoCheck.Unknown
-        val data = root.optJSONObject("data") ?: return RoomInfoCheck.Unknown
-        val roomStatus = data.optLong("status", -1L)
+        val data = root.optJSONObject(KEY_DATA) ?: return RoomInfoCheck.Unknown
+        val roomStatus = data.optLong(KEY_STATUS, -1L)
         return when (roomStatus) {
             LIVE_STATUS_ON_AIR -> RoomInfoCheck.Online
             4L -> RoomInfoCheck.NotLive
@@ -443,6 +617,9 @@ object TikTokWebcastClient {
         }
     }
 
+    /**
+     * Extracts the rehydration JSON payload from a TikTok HTML page.
+     */
     fun extractSigiJson(html: String): String? {
         val markerPos = html.indexOf(SIGI_MARKER)
         if (markerPos < 0) return null
@@ -450,26 +627,32 @@ object TikTokWebcastClient {
         if (gtPos < 0) return null
         val jsonStart = gtPos + 1
         val scriptEnd = html.indexOf("</script>", jsonStart)
-        if (scriptEnd < 0) return null
+        if (scriptEnd < 0 || scriptEnd <= jsonStart) return null
         return html.substring(jsonStart, scriptEnd).takeIf { it.isNotBlank() }
     }
 
+    /**
+     * Extracts a non-blank `ttwid` cookie value from Set-Cookie headers.
+     */
     fun extractTtwidFromHeaders(setCookieHeaders: List<String>): String? {
         for (header in setCookieHeaders) {
             try {
                 for (cookie in HttpCookie.parse(header)) {
-                    if (cookie.name == "ttwid" && !cookie.value.isNullOrBlank()) {
+                    if (cookie.name == COOKIE_TTWID && !cookie.value.isNullOrBlank()) {
                         return cookie.value
                     }
                 }
-            } catch (_: IllegalArgumentException) {
-                val match = Regex("(?:^|;\\s*)ttwid=([^;\\s]+)").find(header)
+            } catch (_: Exception) {
+                val match = Regex("(?:^|;\\s*)$COOKIE_TTWID=([^;\\s]+)").find(header)
                 if (match != null) return match.groupValues[1]
             }
         }
         return null
     }
 
+    /**
+     * Builds the TikTok WebSocket URL for a room and CDN host.
+     */
     fun buildWssUrl(
         cdnHost: String,
         roomId: String,
@@ -480,42 +663,90 @@ object TikTokWebcastClient {
         heartbeatMs: Long = HEARTBEAT_INTERVAL_MS,
         lastRttMs: Double = 100.0 + Random.nextDouble() * 100.0
     ): String {
-        val lastRtt = String.format(Locale.ROOT, "%.3f", lastRttMs)
+        val safeRtt = if (lastRttMs.isFinite() && lastRttMs >= 0.0) lastRttMs else 100.0
+        val lastRtt = String.format(Locale.ROOT, "%.3f", safeRtt)
+        val safeHeartbeat = heartbeatMs.coerceIn(1000L, 120_000L)
         val params = linkedMapOf(
             "version_code" to "180800",
-            "device_platform" to "web",
-            "cookie_enabled" to "true",
-            "screen_width" to "1920",
-            "screen_height" to "1080",
-            "browser_language" to "$language-$region",
-            "browser_platform" to "Linux x86_64",
-            "browser_name" to "Mozilla",
+            PARAM_DEVICE_PLATFORM to VALUE_WEB,
+            PARAM_COOKIE_ENABLED to VALUE_TRUE,
+            PARAM_SCREEN_WIDTH to VALUE_SCREEN_WIDTH,
+            PARAM_SCREEN_HEIGHT to VALUE_SCREEN_HEIGHT,
+            PARAM_BROWSER_LANGUAGE to browserLanguage(language, region),
+            PARAM_BROWSER_PLATFORM to VALUE_LINUX_X86,
+            PARAM_BROWSER_NAME to VALUE_MOZILLA,
             "browser_version" to "5.0 (X11)",
-            "browser_online" to "true",
-            "tz_name" to timezone,
-            "app_name" to "tiktok_web",
-            "sup_ws_ds_opt" to "1",
+            PARAM_BROWSER_ONLINE to VALUE_TRUE,
+            PARAM_TZ_NAME to timezone,
+            PARAM_APP_NAME to VALUE_APP_NAME,
+            "sup_ws_ds_opt" to VALUE_ONE,
             "update_version_code" to "2.0.0",
             "compress" to if (compress) "gzip" else "",
-            "webcast_language" to language,
-            "ws_direct" to "1",
-            "aid" to "1988",
+            PARAM_WEBCAST_LANGUAGE to language,
+            "ws_direct" to VALUE_ONE,
+            PARAM_AID to VALUE_AID,
             "live_id" to "12",
-            "app_language" to language,
-            "client_enter" to "1",
-            "room_id" to roomId,
+            PARAM_APP_LANGUAGE to language,
+            "client_enter" to VALUE_ONE,
+            PARAM_ROOM_ID to roomId,
             "identity" to "audience",
             "history_comment_count" to "6",
             "last_rtt" to lastRtt,
-            "heartbeat_duration" to heartbeatMs.toString(),
+            "heartbeat_duration" to safeHeartbeat.toString(),
             "resp_content_type" to "protobuf",
             "did_rule" to "3"
         )
         return "wss://$cdnHost/webcast/im/ws_proxy/ws_reuse_supplement/?${encodeParams(params)}"
     }
 
+    private fun readLimitedBody(response: Response, maxBytes: Int): String? {
+        val body = response.body ?: return ""
+        return try {
+            val out = ByteArrayOutputStream()
+            val complete = body.byteStream().use { input ->
+                copyLimitedStream(input, out, ByteArray(READ_BUFFER_BYTES), maxBytes)
+            }
+            if (complete) out.toString(Charsets.UTF_8.name()) else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun safeText(obj: JSONObject?, key: String): String {
+        if (obj == null) return ""
+        val value = obj.opt(key)
+        val text = when (value) {
+            is String -> value
+            is Number -> value.toString()
+            else -> null
+        }
+        if (text.isNullOrBlank() || text.equals("null", ignoreCase = true)) return ""
+        return text.trim()
+    }
+
     private fun encodeParams(params: Map<String, String>): String =
         params.entries.joinToString("&") { (k, v) -> "${urlEncode(k)}=${urlEncode(v)}" }
 
-    private fun urlEncode(value: String): String = URLEncoder.encode(value, "UTF-8")
+    private fun urlEncode(value: String): String = try {
+        URLEncoder.encode(value, "UTF-8")
+    } catch (_: Exception) {
+        ""
+    }
+}
+
+private fun copyLimitedStream(
+    input: InputStream,
+    out: ByteArrayOutputStream,
+    buffer: ByteArray,
+    maxBytes: Int
+): Boolean {
+    var total = 0
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) return true
+        if (read == 0) continue
+        total += read
+        if (total > maxBytes) return false
+        out.write(buffer, 0, read)
+    }
 }
