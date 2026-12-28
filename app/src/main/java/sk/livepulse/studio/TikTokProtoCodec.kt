@@ -11,7 +11,7 @@ import java.util.zip.GZIPInputStream
  * Minimal hand-written protobuf codec and TikTok Webcast frame decoder.
  *
  * Adapted from PirateTok/live-java (0BSD license, Copyright (C) 2026 Zmole Cristian):
- * zero external protobuf/codegen dependency, zero signing server, zero API key.
+ * zero external protobuf/codegen dependency and direct username-only LIVE reading.
  */
 object TikTokProtoCodec {
     const val MAX_WSS_FRAME_BYTES = 16 * 1024 * 1024
@@ -269,8 +269,14 @@ object TikTokProtoCodec {
         val diamondCount = giftStruct.getVarint(12).coerceAtLeast(0L)
         val repeatCount = msg.getVarint(5).coerceAtLeast(0L)
         val comboCount = msg.getVarint(6).coerceAtLeast(0L)
-        val effectiveCount = maxOf(repeatCount, comboCount, 1L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        val amount = (diamondCount * effectiveCount.toLong()).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val effectiveCount = maxOf(repeatCount, comboCount, 1L)
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val safeDiamond = diamondCount.coerceAtMost(Int.MAX_VALUE.toLong())
+        val amount = if (effectiveCount > 0 && safeDiamond > Int.MAX_VALUE.toLong() / effectiveCount) {
+            Int.MAX_VALUE
+        } else {
+            (safeDiamond * effectiveCount).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        }
         val giftId = if (giftIdNum > 0L) giftIdNum.toString() else giftName.lowercase(Locale.ROOT)
 
         val (msgId, timeMs) = decodeCommonMeta(msg, wrapperMsgId, fallbackTime)
@@ -438,7 +444,7 @@ object TikTokProtoCodec {
                 throw IllegalArgumentException("length-delimited field too large")
             }
             val len = lenLong.toInt()
-            if (pos + len > end) {
+            if (len > end - pos) {
                 throw IllegalArgumentException("truncated length-delimited field")
             }
             val out = data.copyOfRange(pos, pos + len)
@@ -447,7 +453,7 @@ object TikTokProtoCodec {
         }
 
         private fun skipFixed(bytes: Int) {
-            if (pos + bytes > end) {
+            if (bytes > end - pos) {
                 throw IllegalArgumentException("truncated fixed-width field")
             }
             pos += bytes

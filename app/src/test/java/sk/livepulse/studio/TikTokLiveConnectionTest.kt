@@ -218,7 +218,7 @@ class TikTokLiveConnectionTest {
         assertEquals("Rose", events[4].giftName)
         assertEquals(3, events[4].comboCount)
         assertEquals(300, events[4].amount)
-        assertEquals(GiftSoundId.ROSE, GiftSoundPolicy.resolve(GiftSoundCatalog.defaults, events[4].giftId, events[4].giftName))
+        assertEquals(GiftSoundId.RUZICKA, GiftSoundPolicy.resolve(GiftSoundCatalog.defaults, events[4].giftId, events[4].giftName))
 
         assertTrue(decoded.messages.any { it === TikTokProtoCodec.DecodedMessage.LiveEnded })
     }

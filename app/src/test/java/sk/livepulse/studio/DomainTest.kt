@@ -107,19 +107,25 @@ class DomainTest {
     @Test fun mapsConnectionErrorsToSlovakStates() {
         assertEquals(LiveErrorCode.NOT_LIVE, LiveEventParser.parseError("""{"error":"not_live"}"""))
         assertEquals(LiveErrorCode.RATE_LIMIT, LiveEventParser.parseError("""{"code":"429_rate_limit"}"""))
-        assertEquals(LiveErrorCode.SIGNATURE, LiveEventParser.parseError("""{"error":"403_signature"}"""))
+        assertEquals(LiveErrorCode.NETWORK, LiveEventParser.parseError("""{"error":"403_signature"}"""))
         assertEquals(LiveStatusFormatter.NOT_LIVE, LiveErrorCode.NOT_LIVE.label)
         assertEquals(LiveStatusFormatter.NOT_LIVE, LiveErrorCode.PRIVATE.label)
         assertEquals(LiveStatusFormatter.RECONNECTING, LiveErrorCode.NETWORK.label)
-        assertEquals(LiveStatusFormatter.RECONNECTING, LiveErrorCode.CONNECTOR.label)
-        assertEquals(LiveStatusFormatter.RECONNECTING, LiveErrorCode.SIGNATURE.label)
+        assertEquals(LiveStatusFormatter.RECONNECTING, LiveErrorCode.UNKNOWN.label)
     }
 
     @Test fun approvedGiftSoundsAreUniqueAndDefaultListIsStable() {
         assertTrue(GiftSoundPolicy.uniqueSoundAssignment(GiftSoundCatalog.defaults))
         val rose = GiftSoundCatalog.defaults.first { it.giftId == "rose" }
-        assertEquals(GiftSoundId.ROSE, rose.soundId)
-        assertEquals(GiftSoundId.ROSE, GiftSoundCatalog.defaults.first { it.giftId == "rose" }.soundId)
+        assertEquals(GiftSoundId.RUZICKA, rose.soundId)
+        assertEquals(GiftSoundId.RUZICKA, GiftSoundCatalog.defaults.first { it.giftId == "rose" }.soundId)
+        assertEquals(
+            listOf("Minca", "Peniaze", "Follow", "Ruzicka", "Rieka", "Pistola", "Labut", "Vlak", "Galaxia", "Lev2"),
+            GiftSoundId.approvedLabels
+        )
+        assertEquals(GiftSoundId.MINCA, GiftSoundId.fromStored("CHIME"))
+        assertEquals(GiftSoundId.LEV2, GiftSoundId.fromStored("FANFARE"))
+        assertEquals(GiftSoundId.RUZICKA, GiftSoundId.fromStored("ROSE"))
     }
 
     @Test fun parsesLiveGiftIdentityNameCountAndCombo() {
@@ -136,14 +142,14 @@ class DomainTest {
 
     @Test fun giftPolicyHonorsEnableDisableAndFallback() {
         val settings = mutableListOf(
-            GiftSoundSetting("rose", "Rose", true, GiftSoundId.ROSE),
-            GiftSoundSetting("lion", "Lion", false, GiftSoundId.FANFARE)
+            GiftSoundSetting("rose", "Rose", true, GiftSoundId.RUZICKA),
+            GiftSoundSetting("lion", "Lion", false, GiftSoundId.LEV2)
         )
-        assertEquals(GiftSoundId.ROSE, GiftSoundPolicy.resolve(settings, "rose", "Rose"))
+        assertEquals(GiftSoundId.RUZICKA, GiftSoundPolicy.resolve(settings, "rose", "Rose"))
         assertNull(GiftSoundPolicy.resolve(settings, "lion", "Lion"))
         assertNull(GiftSoundPolicy.resolve(settings, "unknown", "Unknown"))
-        val fallback = GiftSoundPolicy.resolve(settings, "unknown", "Unknown") ?: GiftSoundId.GLASS
-        assertEquals(GiftSoundId.GLASS, fallback)
+        val fallback = GiftSoundPolicy.resolve(settings, "unknown", "Unknown") ?: GiftSoundId.MINCA
+        assertEquals(GiftSoundId.MINCA, fallback)
     }
 
     @Test fun giftMessageDeduplicatorHandlesMessageIdAndCombo() {
@@ -159,14 +165,69 @@ class DomainTest {
     @Test fun giftQueueCooldownAndCapacityRemainStable() {
         var time = 1000L
         val queue = GiftSoundQueue(capacity = 3, cooldownMs = 500, now = { time })
-        assertTrue(queue.enqueue(GiftSoundId.ROSE))
-        assertEquals(GiftSoundId.ROSE, queue.dequeue())
-        assertFalse(queue.enqueue(GiftSoundId.ROSE))
+        assertTrue(queue.enqueue(GiftSoundId.RUZICKA))
+        assertEquals(GiftSoundId.RUZICKA, queue.dequeue())
+        assertFalse(queue.enqueue(GiftSoundId.RUZICKA))
         time += 500
-        assertTrue(queue.enqueue(GiftSoundId.ROSE))
-        assertTrue(queue.enqueue(GiftSoundId.HEART))
-        assertTrue(queue.enqueue(GiftSoundId.FANFARE))
-        assertTrue(queue.enqueue(GiftSoundId.STAR))
+        assertTrue(queue.enqueue(GiftSoundId.RUZICKA))
+        assertTrue(queue.enqueue(GiftSoundId.MINCA))
+        assertTrue(queue.enqueue(GiftSoundId.LEV2))
+        assertTrue(queue.enqueue(GiftSoundId.PENIAZE))
         assertEquals(3, queue.size())
+    }
+
+    @Test fun giftGoalIncrementsByComboCountWithFallback() {
+        val goal = StudioGoal(5, "Darčeky", GoalType.GIFTS, 10)
+        val first = GoalProgress.apply(goal, PulseEvent(20, EventType.GIFT, "Miro", amount = 500, comboCount = 0))
+        assertEquals(1, first.progress)
+        val second = GoalProgress.apply(first, PulseEvent(21, EventType.GIFT, "Miro", amount = 500, comboCount = 4))
+        assertEquals(5, second.progress)
+    }
+
+    @Test fun speechQueueIsBoundedDropsOldestCommentsAndPrioritizesGifts() {
+        val queue = SpeechQueue(capacity = 3)
+        assertTrue(queue.offer("komentár 1"))
+        assertTrue(queue.offer("komentár 2"))
+        assertTrue(queue.offer("komentár 3"))
+        assertTrue(queue.offer("darček", priority = true))
+        assertEquals(3, queue.size())
+        assertEquals("darček", queue.poll()?.text)
+        assertEquals("komentár 2", queue.poll()?.text)
+        assertEquals("komentár 3", queue.poll()?.text)
+        assertNull(queue.poll())
+        for (i in 1..5) assertTrue(queue.offer("c$i"))
+        assertTrue(queue.offer("g1", priority = true))
+        assertTrue(queue.offer("g2", priority = true))
+        assertEquals(3, queue.size())
+        assertEquals("g1", queue.poll()?.text)
+        assertEquals("g2", queue.poll()?.text)
+        assertEquals("c5", queue.poll()?.text)
+    }
+
+    @Test fun watchdogPolicyReconnectsStaleHeartbeatAndRespectsHealthySession() {
+        assertEquals(WatchdogAction.RECONNECT, LiveSessionPolicy.watchdogAction(100_000, 10_000, 100_000))
+        assertEquals(WatchdogAction.HEARTBEAT, LiveSessionPolicy.watchdogAction(100_000, 99_000, 80_000))
+        assertEquals(WatchdogAction.NONE, LiveSessionPolicy.watchdogAction(100_000, 99_000, 95_000))
+        assertTrue(LiveSessionPolicy.isHealthySession(1_000, 31_000))
+        assertFalse(LiveSessionPolicy.isHealthySession(1_000, 10_000))
+        assertEquals(1, LiveSessionPolicy.nextCdnIndex(0, 3))
+        assertEquals(2, LiveSessionPolicy.nextCdnIndex(1, 3))
+        assertEquals(0, LiveSessionPolicy.nextCdnIndex(2, 3))
+        assertFalse(LiveSessionPolicy.shouldFlipCompress(0))
+        assertTrue(LiveSessionPolicy.shouldFlipCompress(1))
+    }
+
+    @Test fun parserCopiesRewritesMalformedAndMissingCountSafely() {
+        val missingCount = PulseEvent(22, EventType.GIFT, "@peter", amount = 100, giftId = "rose", giftName = "Rose", comboCount = 0)
+        assertNotNull(TtsPolicy.prepare(missingCount, settings))
+        assertNotNull(TtsPolicy.prepare(PulseEvent(23, EventType.COMMENT, "@jana", "Ahoj bez ukončenej zátvorky (test"), settings))
+        assertNull(TtsPolicy.cleanForSpeech("([{neni zavrete"))
+        assertNull(LiveEventParser.parse(""))
+        assertNull(LiveEventParser.parse("{broken"))
+        assertNull(LiveEventParser.parse("[]"))
+        val safeGift = LiveEventParser.parse("""{"type":"gift","uniqueId":"peter_sk","comboCount":"not-a-number"}""")!!
+        assertEquals(1, safeGift.comboCount)
+        assertEquals(0, safeGift.amount)
+        assertNull(LiveEventParser.parse("""{"type":"gift","comboCount":2}"""))
     }
 }

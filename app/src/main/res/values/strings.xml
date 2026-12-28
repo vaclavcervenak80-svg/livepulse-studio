@@ -1,3 +1,14 @@
 <resources>
     <string name="app_name">LivePulse Studio</string>
+    <string name="app_signature">Vaškova aplikácia</string>
+    <string name="live_notification_channel_name">Čítanie LIVE komentárov</string>
+    <string name="live_notification_channel_description">Upozornenie na čítanie komentárov z TikTok LIVE na pozadí</string>
+    <string name="live_notification_title">LivePulse číta komentáre</string>
+    <string name="live_notification_text">Čítanie LIVE komentárov beží na pozadí.</string>
+    <string name="live_notification_stop">Zastaviť</string>
+    <string name="notification_permission_title">Povoliť oznámenia</string>
+    <string name="notification_permission_message">LivePulse potrebuje povolenie na oznámenia, aby ukázal trvalé oznámenie „LivePulse číta komentáre“ s tlačidlom Zastaviť. Vďaka nemu môže čítať komentáre aj vtedy, keď je aplikácia minimalizovaná, zatvorená z nedávnych aplikácií alebo je obrazovka vypnutá.</string>
+    <string name="notification_permission_allow">Povoliť</string>
+    <string name="notification_permission_deny">Zrušiť</string>
+    <string name="notification_permission_denied">Oznámenia nie sú povolené. Čítanie môže pokračovať, ale trvalé oznámenie sa nezobrazí.</string>
 </resources>
