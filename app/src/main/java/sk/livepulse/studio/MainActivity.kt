@@ -406,16 +406,30 @@ class MainActivity : Activity() {
 
     private fun dashboard() {
         heading("Prehľad")
+        liveSummaryCard()
+        quickActionsCard()
+        backgroundReadingCard()
+        eventStatsGrid()
+        communityScoresCard()
+        activeGoalCard()
+        latestEventCard()
+    }
+
+    private fun liveSummaryCard() {
         card {
             label("TikTok LIVE")
             label(liveStatusText())
             row {
-                actionButton(if (isLiveActive()) "Odpojiť" else TEXT_CONNECT_UPPER,
-                    if (isLiveActive()) "Odpojiť od LIVE" else TEXT_CONNECT) {
-                    if (isLiveActive()) stopLiveConnection() else startLiveConnection()
+                val active = isLiveActive()
+                actionButton(if (active) "Odpojiť" else TEXT_CONNECT_UPPER,
+                    if (active) "Odpojiť od LIVE" else TEXT_CONNECT) {
+                    if (active) stopLiveConnection() else startLiveConnection()
                 }
             }
         }
+    }
+
+    private fun quickActionsCard() {
         card {
             label("Rýchle akcie")
             label("Ovládanie hlasu a stavu bez hľadania v menu.")
@@ -433,18 +447,25 @@ class MainActivity : Activity() {
                     announce("Hlas zastavený")
                     render()
                 }
-                actionButton(if (session.speech.isPaused()) "Pokračovať v hlase" else "Pozastaviť hlas",
-                    if (session.speech.isPaused()) "Pokračovať v hlasovom čítaní" else "Pozastaviť hlasové čítanie") {
-                    if (session.speech.isPaused()) session.speech.resume() else session.speech.pause()
-                    announce(if (session.speech.isPaused()) "Hlas pozastavený" else "Hlas pokračuje")
+                val paused = session.speech.isPaused()
+                actionButton(if (paused) "Pokračovať v hlase" else "Pozastaviť hlas",
+                    if (paused) "Pokračovať v hlasovom čítaní" else "Pozastaviť hlasové čítanie") {
+                    if (paused) session.speech.resume() else session.speech.pause()
+                    announce(if (paused) "Hlas pokračuje" else "Hlas pozastavený")
                     render()
                 }
             }
         }
+    }
+
+    private fun backgroundReadingCard() {
         card {
             label("Čítanie na pozadí")
             label("LivePulse číta komentáre aj po minimalizovaní, zatvorení z nedávnych aplikácií alebo pri vypnutej obrazovke. V oznámení „LivePulse číta komentáre“ je tlačidlo Zastaviť.")
         }
+    }
+
+    private fun eventStatsGrid() {
         val count = data.events.size
         val stat = listOf(
             "Všetky udalosti" to count,
@@ -461,10 +482,16 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun communityScoresCard() {
         card {
             label("Body komunity")
             label("${data.scores.values.sum()} bodov · ${data.scores.size} členov rebríčka")
         }
+    }
+
+    private fun activeGoalCard() {
         val activeGoal = data.goals.firstOrNull { !it.completed }
         card {
             label("Aktívny cieľ")
@@ -475,15 +502,16 @@ class MainActivity : Activity() {
                 openSection(ActionSection.GOALS)
             }
         }
-        val latest = data.events.firstOrNull()
-        if (latest != null) {
-            card {
-                label("Posledná udalosť")
-                label("${latest.type.label} · ${latest.user}")
-                if (latest.text.isNotBlank()) label(latest.text)
-                actionButton("Prečítať poslednú udalosť", "Prečítať poslednú udalosť nahlas") {
-                    session.speakEvent(latest)
-                }
+    }
+
+    private fun latestEventCard() {
+        val latest = data.events.firstOrNull() ?: return
+        card {
+            label("Posledná udalosť")
+            label("${latest.type.label} · ${latest.user}")
+            if (latest.text.isNotBlank()) label(latest.text)
+            actionButton("Prečítať poslednú udalosť", "Prečítať poslednú udalosť nahlas") {
+                session.speakEvent(latest)
             }
         }
     }
@@ -951,7 +979,7 @@ class MainActivity : Activity() {
     private fun aboutCard() {
         card {
             label("O aplikácii")
-            label("LivePulse Studio · verzia 1.1.4 (6)")
+            label("LivePulse Studio · verzia 1.1.5 (7)")
             label(getString(R.string.app_signature))
             label("Natívna slovenská Android aplikácia pre čítanie TikTok LIVE komentárov, veľkých darčekov, pravidlá, body a ciele.")
         }
@@ -960,6 +988,14 @@ class MainActivity : Activity() {
     private fun notificationsAllowed(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private data class RuleForm(
+        val name: EditText,
+        val type: Spinner,
+        val condition: Spinner,
+        val value: EditText,
+        val action: Spinner
+    )
 
     private fun editRule(existing: StudioRule?) {
         val activity = this
@@ -1005,12 +1041,13 @@ class MainActivity : Activity() {
             addView(value)
             addView(action)
         }
+        val form = RuleForm(name, type, condition, value, action)
         AlertDialog.Builder(this).setTitle(if (existing == null) "Nové pravidlo" else "Upraviť pravidlo")
             .setView(fields).setNegativeButton(TEXT_CANCEL, null)
             .setPositiveButton("Uložiť", null).create().also { dialog ->
                 dialog.setOnShowListener {
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        submitRule(dialog, existing, name, type, condition, value, action)
+                        submitRule(dialog, existing, form)
                     }
                 }
                 dialog.show()
@@ -1020,18 +1057,17 @@ class MainActivity : Activity() {
     private fun submitRule(
         dialog: AlertDialog,
         existing: StudioRule?,
-        name: EditText,
-        type: Spinner,
-        condition: Spinner,
-        value: EditText,
-        action: Spinner
+        form: RuleForm
     ) {
+        val name = form.name
         val ruleName = name.text.toString().trim()
         if (ruleName.isBlank()) {
             name.error = "Zadaj názov"
             name.announceForAccessibility("Zadaj názov pravidla")
             return
         }
+        val condition = form.condition
+        val value = form.value
         val selectedCondition = RuleCondition.entries.getOrNull(condition.selectedItemPosition) ?: RuleCondition.ANY
         val conditionValue = value.text.toString().trim()
         if (selectedCondition != RuleCondition.ANY && conditionValue.isBlank()) {
@@ -1042,8 +1078,8 @@ class MainActivity : Activity() {
             value.error = "Zadaj číselný prah"
             return
         }
-        val selectedType = EventType.entries.getOrNull(type.selectedItemPosition) ?: EventType.COMMENT
-        val selectedAction = RuleAction.entries.getOrNull(action.selectedItemPosition) ?: RuleAction.TTS
+        val selectedType = EventType.entries.getOrNull(form.type.selectedItemPosition) ?: EventType.COMMENT
+        val selectedAction = RuleAction.entries.getOrNull(form.action.selectedItemPosition) ?: RuleAction.TTS
         val rule = StudioRule(
             existing?.id ?: nextId(),
             ruleName.take(StudioDataCodec.MAX_NAME),

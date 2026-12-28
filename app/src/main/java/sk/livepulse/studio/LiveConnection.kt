@@ -29,6 +29,14 @@ private sealed interface AttemptOutcome {
     data object Error : AttemptOutcome
 }
 
+private data class AttemptPlan(
+    val gen: Int,
+    val username: String,
+    val userAgent: String,
+    val host: String,
+    val compress: Boolean
+)
+
 /**
  * Maintains the direct TikTok LIVE WebSocket connection with reconnects and watchdog handling.
  */
@@ -49,7 +57,6 @@ class LiveConnection(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -241,23 +248,27 @@ class LiveConnection(
         }
         notifyState(initialStatus.first, initialStatus.second)
 
+        val plan = AttemptPlan(
+            gen = gen,
+            username = targetUser,
+            userAgent = currentUserAgent,
+            host = TikTokWebcastClient.CDN_HOSTS[cdnIndex % TikTokWebcastClient.CDN_HOSTS.size],
+            compress = compress
+        )
         val knownRoomId = currentRoomId
         val knownTtwid = currentTtwid
-        val userAgent = currentUserAgent
-        val host = TikTokWebcastClient.CDN_HOSTS[cdnIndex % TikTokWebcastClient.CDN_HOSTS.size]
-        val useCompress = compress
         val tracker = CallTracker()
         currentTracker?.cancel()
         currentTracker = tracker
 
         val task = Runnable {
             val outcome = try {
-                resolveConnectionAttempt(gen, tracker, targetUser, knownRoomId, knownTtwid, userAgent)
+                resolveConnectionAttempt(plan, tracker, knownRoomId, knownTtwid)
             } catch (_: Exception) {
                 AttemptOutcome.Error
             }
             handler.post {
-                handleAttemptOutcome(gen, tracker, outcome, targetUser, userAgent, host, useCompress)
+                handleAttemptOutcome(plan, tracker, outcome)
             }
         }
         try {
@@ -269,13 +280,12 @@ class LiveConnection(
     }
 
     private fun resolveConnectionAttempt(
-        gen: Int,
+        plan: AttemptPlan,
         tracker: CallTracker,
-        targetUser: String,
         knownRoomId: String,
-        knownTtwid: String?,
-        userAgent: String
+        knownTtwid: String?
     ): AttemptOutcome {
+        val gen = plan.gen
         if (isAttemptCancelled(gen, tracker)) return AttemptOutcome.Cancelled
         var roomId = knownRoomId
         var ttwid = knownTtwid
@@ -283,8 +293,8 @@ class LiveConnection(
         if (roomId.isBlank()) {
             val resolution = TikTokWebcastClient.resolveRoom(
                 client = client,
-                username = targetUser,
-                userAgent = userAgent,
+                username = plan.username,
+                userAgent = plan.userAgent,
                 isCancelled = { isAttemptCancelled(gen, tracker) },
                 callTracker = tracker
             )
@@ -304,8 +314,8 @@ class LiveConnection(
         if (ttwid.isNullOrBlank()) {
             ttwid = TikTokWebcastClient.fetchTtwid(
                 client = client,
-                userAgent = userAgent,
-                username = targetUser,
+                userAgent = plan.userAgent,
+                username = plan.username,
                 isCancelled = { isAttemptCancelled(gen, tracker) },
                 callTracker = tracker
             )
@@ -317,14 +327,11 @@ class LiveConnection(
     }
 
     private fun handleAttemptOutcome(
-        gen: Int,
+        plan: AttemptPlan,
         tracker: CallTracker,
-        outcome: AttemptOutcome,
-        targetUser: String,
-        userAgent: String,
-        host: String,
-        useCompress: Boolean
+        outcome: AttemptOutcome
     ) {
+        val gen = plan.gen
         if (outcome is AttemptOutcome.Cancelled) {
             finishAttempt(gen, tracker)
             return
@@ -349,7 +356,7 @@ class LiveConnection(
                 finishAttempt(gen, tracker)
                 currentRoomId = outcome.roomId
                 currentTtwid = outcome.ttwid
-                openWebSocket(gen, targetUser, outcome.roomId, outcome.ttwid, userAgent, host, useCompress)
+                openWebSocket(plan, outcome)
             }
             AttemptOutcome.Cancelled -> finishAttempt(gen, tracker)
         }
@@ -361,29 +368,24 @@ class LiveConnection(
         attemptRunning = false
     }
 
-    private fun openWebSocket(
-        gen: Int,
-        targetUser: String,
-        roomId: String,
-        ttwid: String,
-        userAgent: String,
-        cdnHost: String,
-        useCompress: Boolean
-    ) {
+    private fun openWebSocket(plan: AttemptPlan, online: AttemptOutcome.Online) {
+        val gen = plan.gen
         if (!isActive(gen)) return
+        val roomId = online.roomId
+        val ttwid = online.ttwid
         val (lang, region) = TikTokWebcastClient.systemLocale()
         val wssUrl = TikTokWebcastClient.buildWssUrl(
-            cdnHost = cdnHost,
+            cdnHost = plan.host,
             roomId = roomId,
             language = lang,
             region = region,
-            compress = useCompress,
+            compress = plan.compress,
             heartbeatMs = TikTokWebcastClient.HEARTBEAT_INTERVAL_MS
         )
         val request = Request.Builder()
             .url(wssUrl)
             .header("Cookie", "ttwid=$ttwid")
-            .header("User-Agent", userAgent)
+            .header("User-Agent", plan.userAgent)
             .header("Origin", "https://www.tiktok.com")
             .header("Referer", "https://www.tiktok.com/")
             .header("Accept-Language", TikTokWebcastClient.acceptLanguage(lang, region))
@@ -402,7 +404,10 @@ class LiveConnection(
                         sendBinary(webSocket, TikTokProtoCodec.buildEnterRoom(roomId))
                         handler.removeCallbacks(watchdog)
                         handler.postDelayed(watchdog, TikTokWebcastClient.WATCHDOG_TICK_MS)
-                        notifyState(LiveConnectionState.CONNECTED, LiveStatusFormatter.connected(targetUser))
+                        notifyState(
+                            LiveConnectionState.CONNECTED,
+                            LiveStatusFormatter.connected(plan.username)
+                        )
                     } else {
                         runCatching { webSocket.close(1000, REASON_STOPPED) }
                     }

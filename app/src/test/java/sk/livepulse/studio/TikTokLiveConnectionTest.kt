@@ -276,6 +276,35 @@ class TikTokLiveConnectionTest {
         assertTrue(liveRes is TikTokWebcastClient.RoomResolution.Online)
         assertEquals("222333", (liveRes as TikTokWebcastClient.RoomResolution.Online).roomId)
 
+        val offlineLiveDetail = """
+            <html><body><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+            {"__DEFAULT_SCOPE__":{"webapp.live-detail":{"statusCode":10222}}}
+            </script></body></html>
+        """.trimIndent()
+        assertEquals(
+            TikTokWebcastClient.RoomResolution.NotLive,
+            TikTokWebcastClient.parseSigiHtml(offlineLiveDetail, routeName = "html-live")
+        )
+
+        val liveStatusWithRoom = """
+            <html><body><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+            {"__DEFAULT_SCOPE__":{"webapp.live-detail":{"statusCode":5,"liveRoomUserInfo":{"user":{"id":"12","roomId":"444555"},"liveRoom":{"status":2}}}}}
+            </script></body></html>
+        """.trimIndent()
+        val tolerant = TikTokWebcastClient.parseSigiHtml(liveStatusWithRoom, routeName = "html-live")
+        assertTrue(tolerant is TikTokWebcastClient.RoomResolution.Online)
+        assertEquals("444555", (tolerant as TikTokWebcastClient.RoomResolution.Online).roomId)
+
+        val unknownLiveUser = """
+            <html><body><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+            {"__DEFAULT_SCOPE__":{"webapp.live-detail":{"statusCode":19881007}}}
+            </script></body></html>
+        """.trimIndent()
+        assertEquals(
+            TikTokWebcastClient.RoomResolution.UserNotFound,
+            TikTokWebcastClient.parseSigiHtml(unknownLiveUser, routeName = "html-live")
+        )
+
         val offlineHtml = """
             <html><body><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
             {"__DEFAULT_SCOPE__":{"webapp.user-detail":{"statusCode":0,"userInfo":{"user":{"id":"11","roomId":""}}}}}
