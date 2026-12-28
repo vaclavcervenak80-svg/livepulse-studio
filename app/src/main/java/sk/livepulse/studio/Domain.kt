@@ -97,6 +97,7 @@ object TtsPolicy {
      */
     fun prepare(event: PulseEvent, settings: TtsSettings, previous: String? = null): String? {
         if (!isEnabledForSpeech(event, settings)) return null
+        if (event.type == EventType.COMMENT && cleanForSpeech(event.text) == null) return null
         val raw = rawSpeechText(event) ?: return null
         val cleaned = cleanForSpeech(raw) ?: return null
         if (isDuplicateSpeech(event, cleaned, previous)) return null
@@ -465,6 +466,11 @@ private class BoundedSeenSet(capacity: Int) {
         return true
     }
 
+    fun clear() {
+        order.clear()
+        keys.clear()
+    }
+
     private fun trim() {
         while (order.size > capacity) {
             val oldest = order.removeFirstOrNull() ?: return
@@ -487,6 +493,10 @@ class MessageDeduplicator(capacity: Int = 5000) {
         if (messageId.isBlank()) return true
         return seen.accept(messageId)
     }
+
+    /** Clears all remembered message identifiers. */
+    @Synchronized
+    fun clear() = seen.clear()
 }
 
 /**
@@ -769,6 +779,10 @@ class GiftMessageDeduplicator(capacity: Int = 3000) {
         }
         return seen.accept(key)
     }
+
+    /** Clears all remembered gift identifiers and combo counts. */
+    @Synchronized
+    fun clear() = seen.clear()
 }
 
 /**
@@ -808,7 +822,10 @@ class GiftSoundQueue(
 
     /** Clears the queue and cooldown history. */
     @Synchronized
-    fun clear() = queue.clear()
+    fun clear() {
+        queue.clear()
+        lastPlayed.clear()
+    }
 }
 
 /**
@@ -854,13 +871,13 @@ object GoalProgress {
     fun apply(goal: StudioGoal, event: PulseEvent): StudioGoal {
         if (goal.completed || goal.target <= 0) return goal
         val increase = when (goal.type) {
-            GoalType.FOLLOW -> if (event.type == EventType.FOLLOW) 1 else 0
-            GoalType.GIFTS -> if (event.type == EventType.GIFT) event.comboCount.coerceAtLeast(1) else 0
-            GoalType.POINTS -> Scoring.points(event)
+            GoalType.FOLLOW -> if (event.type == EventType.FOLLOW) 1L else 0L
+            GoalType.GIFTS -> if (event.type == EventType.GIFT) event.comboCount.coerceAtLeast(1).toLong() else 0L
+            GoalType.POINTS -> Scoring.points(event).toLong()
         }
-        if (increase <= 0) return goal
-        val safeProgress = goal.progress.coerceAtLeast(0)
-        val progress = (safeProgress + increase).coerceAtMost(goal.target)
+        if (increase <= 0L) return goal
+        val safeProgress = goal.progress.coerceAtLeast(0).toLong()
+        val progress = (safeProgress + increase).coerceAtMost(goal.target.toLong()).toInt()
         return goal.copy(progress = progress, completed = progress >= goal.target)
     }
 }

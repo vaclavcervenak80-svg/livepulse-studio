@@ -1,6 +1,8 @@
 package sk.livepulse.studio
 
 private fun StudioSession.markInvalidUsername(announceIt: Boolean) {
+    liveConnection.stop()
+    clearLiveSessionState()
     data.liveEnabled = false
     data.liveState = LiveConnectionState.ERROR
     data.liveStatusMessage = LiveStatusFormatter.invalidUsername()
@@ -24,6 +26,7 @@ fun StudioSession.startLive(rawUsername: String) {
         if (parsed == null) {
             markInvalidUsername(announceIt = true)
         } else {
+            clearLiveSessionState()
             storeLiveUsername(parsed)
             val started = LiveReadingService.startReading(appContext, parsed)
             if (!started) connectInternal(parsed)
@@ -40,6 +43,7 @@ fun StudioSession.connectInternal(rawUsername: String) {
         if (parsed == null) {
             markInvalidUsername(announceIt = false)
         } else {
+            clearLiveSessionState()
             storeLiveUsername(parsed)
             liveConnection.connect(parsed)
         }
@@ -55,10 +59,18 @@ fun StudioSession.disconnectLive(markDisabled: Boolean = true) {
             data.liveEnabled = false
             persist()
         }
+        clearLiveSessionState()
         liveConnection.stop()
-        if (!liveConnection.isActive()) {
-            speech.stop()
-        }
+    }
+}
+
+/**
+ * Stops LIVE reading after the system ends the background foreground-service time window.
+ */
+fun StudioSession.disconnectAfterSystemTimeout() {
+    runOnMain(mainHandler) {
+        disconnectLive(markDisabled = true)
+        listeners.announce("Čítanie na pozadí bolo ukončené systémom. Pripojte sa znova.")
     }
 }
 
@@ -68,10 +80,8 @@ fun StudioSession.disconnectLive(markDisabled: Boolean = true) {
 fun StudioSession.resetAll() {
     runOnMain(mainHandler) {
         data.liveEnabled = false
+        clearLiveSessionState()
         liveConnection.stop()
-        speech.stop()
-        giftSounds.clear()
-        lastQueuedTts = null
         store.reset()
         data = StudioData()
         speech.configure(data.settings)
@@ -100,8 +110,9 @@ fun StudioSession.speakEvent(event: PulseEvent) {
         }
         if (text == null) {
             listeners.announce("Táto udalosť neprešla filtrami hlasu")
+        } else if (!speech.enqueue(text, priority = event.type == EventType.GIFT)) {
+            listeners.announce("Hlasová fronta je plná")
         } else {
-            speech.enqueue(text, priority = event.type == EventType.GIFT)
             if (event.type == EventType.COMMENT) lastQueuedTts = text
             val index = data.events.indexOfFirst { it.id == event.id }
             if (index >= 0) data.events[index] = event.copy(read = true)

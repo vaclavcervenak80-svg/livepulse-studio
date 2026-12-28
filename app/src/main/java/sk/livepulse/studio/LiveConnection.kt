@@ -1,23 +1,10 @@
 package sk.livepulse.studio
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.Network
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
-import okio.ByteString
-import okio.ByteString.Companion.toByteString
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 private const val REASON_STOPPED = "stopped"
+private const val REASON_RECONNECTING = "reconnecting"
+private const val REASON_STALE = "stale"
 private const val REASON_NOT_LIVE = "not live"
 
 private sealed interface AttemptOutcome {
@@ -30,218 +17,174 @@ private sealed interface AttemptOutcome {
 }
 
 private data class AttemptPlan(
-    val gen: Int,
     val username: String,
     val userAgent: String,
     val host: String,
     val compress: Boolean
 )
 
+private class ConnectionRuntime(
+    val username: String,
+    val transport: LiveConnectionTransport,
+    val worker: LiveConnectionWorker,
+    val reconnectToken: Any = Any(),
+    val watchdogToken: Any = Any()
+) {
+    val deduplicator = MessageDeduplicator()
+    @Volatile
+    var socket: LiveSocket? = null
+    @Volatile
+    var socketToken: Any? = null
+    var currentTracker: CallTracker? = null
+    var userAgent = TikTokWebcastClient.randomUserAgent()
+    var roomId = ""
+    var ttwid: String? = null
+    var cdnIndex = 0
+    var compress = true
+    var attempt = 0
+    var attemptRunning = false
+    var socketOpenedAtMs = 0L
+    @Volatile
+    var lastDataMs = 0L
+    var lastHeartbeatMs = 0L
+    @Volatile
+    var stopped = false
+    @Volatile
+    var disposed = false
+    var networkRegistration: LiveNetworkRegistration? = null
+}
+
 /**
  * Maintains the direct TikTok LIVE WebSocket connection with reconnects and watchdog handling.
+ *
+ * Every user-initiated connect creates a fresh transport (HTTP client), worker, deduplicator and
+ * cookie/room state. Disconnect cancels in-flight calls, closes the socket, unregisters network
+ * monitoring and releases all resources before the next connection is allowed to start.
  */
-class LiveConnection(
-    context: Context,
+class LiveConnection internal constructor(
+    private val environment: LiveConnectionEnvironment,
     private val emit: (PulseEvent) -> Unit,
     private val stateChanged: (LiveConnectionState, String?) -> Unit
 ) {
-    private val appContext = context.applicationContext ?: context
-    private val handler = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "livepulse-connect").apply { isDaemon = true }
-    }
-    private val deduplicator = MessageDeduplicator()
-    private val generation = AtomicInteger(0)
+    constructor(
+        context: Context,
+        emit: (PulseEvent) -> Unit,
+        stateChanged: (LiveConnectionState, String?) -> Unit
+    ) : this(AndroidLiveConnectionEnvironment(context), emit, stateChanged)
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
-
+    private val scheduler = environment.scheduler
     @Volatile
-    private var stopped = true
-    @Volatile
-    private var socket: WebSocket? = null
-    private var username = ""
-    private var currentRoomId = ""
-    private var currentTtwid: String? = null
-    private var currentUserAgent = TikTokWebcastClient.randomUserAgent()
-    private var cdnIndex = 0
-    private var compress = true
-    private var attempt = 0
-    private var attemptRunning = false
-    private var socketOpenedAtMs = 0L
-    @Volatile
-    private var lastDataMs = 0L
-    private var lastHeartbeatMs = 0L
-    private var networkRegistered = false
-    private var currentTracker: CallTracker? = null
-
-    private val watchdog: Runnable = object : Runnable {
-        override fun run() {
-            if (stopped) return
-            val activeSocket = socket ?: return
-            val now = nowMs()
-            when (
-                LiveSessionPolicy.watchdogAction(
-                    nowMs = now,
-                    lastDataMs = lastDataMs,
-                    lastHeartbeatMs = lastHeartbeatMs,
-                    staleTimeoutMs = TikTokWebcastClient.STALE_TIMEOUT_MS,
-                    heartbeatIntervalMs = TikTokWebcastClient.HEARTBEAT_INTERVAL_MS
-                )
-            ) {
-                WatchdogAction.RECONNECT -> {
-                    handler.removeCallbacks(this)
-                    socket = null
-                    runCatching { activeSocket.cancel() }
-                    rotateTransport(clearRoom = attempt >= 2, clearTtwid = false)
-                    scheduleReconnect(generation.get(), fastRetry = true)
-                }
-                WatchdogAction.HEARTBEAT -> {
-                    if (currentRoomId.isNotBlank()) {
-                        sendBinary(activeSocket, TikTokProtoCodec.buildHeartbeat(currentRoomId))
-                        lastHeartbeatMs = now
-                    }
-                    handler.postDelayed(this, TikTokWebcastClient.WATCHDOG_TICK_MS)
-                }
-                WatchdogAction.NONE -> handler.postDelayed(this, TikTokWebcastClient.WATCHDOG_TICK_MS)
-            }
-        }
-    }
-
-    private val reconnect = Runnable {
-        if (!stopped) beginConnectAttempt(generation.get())
-    }
-
-    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) {
-            handler.post {
-                if (!stopped && socket == null && !attemptRunning) {
-                    handler.removeCallbacks(reconnect)
-                    beginConnectAttempt(generation.get())
-                }
-            }
-        }
-    }
+    private var runtime: ConnectionRuntime? = null
 
     /**
-     * Requests a LIVE connection for the given TikTok username.
+     * Requests a completely fresh LIVE connection for the given TikTok username.
      */
     fun connect(rawUsername: String) {
         runOnMain { connectOnMain(rawUsername) }
     }
 
     /**
-     * Stops the active LIVE connection and notifies the offline state.
+     * Stops the active LIVE connection, releases its resources and notifies the offline state.
      */
     fun stop() {
         runOnMain { stopOnMain() }
     }
 
     /**
-     * Stops the connection and releases the worker and HTTP client resources.
+     * Stops the connection and releases all per-connection resources.
      */
     fun close() {
-        runOnMain {
-            stopOnMain()
-            runCatching { worker.shutdownNow() }
-            runCatching { client.dispatcher.executorService.shutdown() }
-            runCatching { client.connectionPool.evictAll() }
-            runCatching { client.cache?.close() }
-        }
+        runOnMain { stopOnMain() }
     }
 
     /**
      * Returns true while the connection is active or reconnecting.
      */
-    fun isActive(): Boolean = !stopped
+    fun isActive(): Boolean {
+        val active = runtime ?: return false
+        return !active.disposed && !active.stopped
+    }
 
     private fun runOnMain(block: () -> Unit) {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            block()
+        if (environment.isOnMainThread()) {
+            runCatching { block() }
         } else {
-            handler.post {
-                runCatching { block() }
-            }
+            scheduler.post { runCatching { block() } }
         }
     }
 
     private fun connectOnMain(rawUsername: String) {
         val parsed = TikTokUsernameParser.parse(rawUsername)
         if (parsed == null) {
+            disposeRuntime(runtime, REASON_STOPPED)
             notifyState(LiveConnectionState.ERROR, LiveStatusFormatter.invalidUsername())
             return
         }
-        val gen = generation.incrementAndGet()
-        handler.removeCallbacks(reconnect)
-        handler.removeCallbacks(watchdog)
-        currentTracker?.cancel()
-        currentTracker = null
-        terminateSocket("reconnect")
-        attemptRunning = false
-
-        username = parsed
-        currentRoomId = ""
-        currentTtwid = null
-        currentUserAgent = TikTokWebcastClient.randomUserAgent()
-        cdnIndex = 0
-        compress = true
-        attempt = 0
-        stopped = false
-        socketOpenedAtMs = 0L
-        lastDataMs = 0L
-        lastHeartbeatMs = 0L
-        deduplicator.accept("reset:$gen")
-        registerNetwork()
-
+        disposeRuntime(runtime, REASON_STOPPED)
+        val fresh = ConnectionRuntime(
+            username = parsed,
+            transport = environment.createTransport(),
+            worker = environment.createWorker()
+        )
+        runtime = fresh
+        registerNetwork(fresh)
         notifyState(LiveConnectionState.CONNECTING, LiveStatusFormatter.connecting())
-        beginConnectAttempt(gen)
+        beginConnectAttempt(fresh)
     }
 
     private fun stopOnMain() {
-        generation.incrementAndGet()
-        shutdownConnection(REASON_STOPPED, LiveStatusFormatter.offline())
+        disposeRuntime(runtime, REASON_STOPPED)
+        notifyState(LiveConnectionState.OFFLINE, LiveStatusFormatter.offline())
     }
 
-    private fun shutdownConnection(reason: String, status: String) {
-        stopped = true
-        handler.removeCallbacks(reconnect)
-        handler.removeCallbacks(watchdog)
-        currentTracker?.cancel()
-        currentTracker = null
-        terminateSocket(reason)
-        attemptRunning = false
-        currentRoomId = ""
-        lastDataMs = 0L
-        lastHeartbeatMs = 0L
-        unregisterNetwork()
-        notifyState(LiveConnectionState.OFFLINE, status)
+    private fun disposeRuntime(target: ConnectionRuntime?, reason: String) {
+        if (target == null) return
+        if (runtime === target) runtime = null
+        target.stopped = true
+        target.disposed = true
+        scheduler.cancel(target.reconnectToken)
+        scheduler.cancel(target.watchdogToken)
+        target.currentTracker?.cancel()
+        target.currentTracker = null
+        val oldSocket = target.socket
+        target.socket = null
+        target.socketToken = null
+        if (oldSocket != null) {
+            oldSocket.close(1000, reason)
+            oldSocket.cancel()
+        }
+        target.attemptRunning = false
+        target.roomId = ""
+        target.ttwid = null
+        target.lastDataMs = 0L
+        target.lastHeartbeatMs = 0L
+        target.socketOpenedAtMs = 0L
+        unregisterNetwork(target)
+        runCatching { target.transport.close() }
+        runCatching { target.worker.shutdownNow() }
     }
 
-    private fun terminateSocket(reason: String) {
-        val oldSocket = socket ?: return
-        socket = null
-        runCatching { oldSocket.close(1000, reason) }
-        runCatching { oldSocket.cancel() }
-    }
+    private fun isActive(target: ConnectionRuntime): Boolean =
+        runtime === target && !target.disposed && !target.stopped
 
-    private fun isActive(gen: Int): Boolean = !stopped && generation.get() == gen
+    private fun isAttemptCancelled(target: ConnectionRuntime, tracker: CallTracker): Boolean =
+        !isActive(target) || tracker.isCancelled()
 
-    private fun isAttemptCancelled(gen: Int, tracker: CallTracker): Boolean =
-        !isActive(gen) || tracker.isCancelled()
+    private fun beginConnectAttempt(target: ConnectionRuntime) {
+        if (!isActive(target) || target.attemptRunning) return
+        scheduler.cancel(target.reconnectToken)
+        scheduler.cancel(target.watchdogToken)
+        val oldSocket = target.socket
+        target.socket = null
+        target.socketToken = null
+        if (oldSocket != null) {
+            oldSocket.close(1000, REASON_RECONNECTING)
+            oldSocket.cancel()
+        }
+        target.socketOpenedAtMs = 0L
+        target.attemptRunning = true
 
-    private fun beginConnectAttempt(gen: Int) {
-        if (!isActive(gen) || attemptRunning) return
-        handler.removeCallbacks(reconnect)
-        handler.removeCallbacks(watchdog)
-        terminateSocket("reconnecting")
-        attemptRunning = true
-
-        val targetUser = username
-        val initialStatus = if (attempt == 0) {
+        val initialStatus = if (target.attempt == 0) {
             LiveConnectionState.CONNECTING to LiveStatusFormatter.connecting()
         } else {
             LiveConnectionState.RECONNECTING to LiveStatusFormatter.reconnecting()
@@ -249,53 +192,54 @@ class LiveConnection(
         notifyState(initialStatus.first, initialStatus.second)
 
         val plan = AttemptPlan(
-            gen = gen,
-            username = targetUser,
-            userAgent = currentUserAgent,
-            host = TikTokWebcastClient.CDN_HOSTS[cdnIndex % TikTokWebcastClient.CDN_HOSTS.size],
-            compress = compress
+            username = target.username,
+            userAgent = target.userAgent,
+            host = TikTokWebcastClient.CDN_HOSTS[target.cdnIndex % TikTokWebcastClient.CDN_HOSTS.size],
+            compress = target.compress
         )
-        val knownRoomId = currentRoomId
-        val knownTtwid = currentTtwid
+        val knownRoomId = target.roomId
+        val knownTtwid = target.ttwid
         val tracker = CallTracker()
-        currentTracker?.cancel()
-        currentTracker = tracker
+        target.currentTracker?.cancel()
+        target.currentTracker = tracker
 
-        val task = Runnable {
+        val task = {
             val outcome = try {
-                resolveConnectionAttempt(plan, tracker, knownRoomId, knownTtwid)
+                resolveConnectionAttempt(target, plan, tracker, knownRoomId, knownTtwid)
             } catch (_: Exception) {
                 AttemptOutcome.Error
             }
-            handler.post {
-                handleAttemptOutcome(plan, tracker, outcome)
-            }
+            scheduler.post { handleAttemptOutcome(target, plan, tracker, outcome) }
         }
-        try {
-            worker.execute(task)
+        val accepted = try {
+            target.worker.execute(task)
         } catch (_: Exception) {
-            attemptRunning = false
-            currentTracker = null
+            false
+        }
+        if (!accepted && isActive(target) && target.currentTracker === tracker) {
+            target.currentTracker = null
+            target.attemptRunning = false
+            rotateTransport(target, clearRoom = true, clearTtwid = false)
+            scheduleReconnect(target, fastRetry = false)
         }
     }
 
     private fun resolveConnectionAttempt(
+        target: ConnectionRuntime,
         plan: AttemptPlan,
         tracker: CallTracker,
         knownRoomId: String,
         knownTtwid: String?
     ): AttemptOutcome {
-        val gen = plan.gen
-        if (isAttemptCancelled(gen, tracker)) return AttemptOutcome.Cancelled
+        if (isAttemptCancelled(target, tracker)) return AttemptOutcome.Cancelled
         var roomId = knownRoomId
         var ttwid = knownTtwid
 
         if (roomId.isBlank()) {
-            val resolution = TikTokWebcastClient.resolveRoom(
-                client = client,
+            val resolution = target.transport.resolveRoom(
                 username = plan.username,
                 userAgent = plan.userAgent,
-                isCancelled = { isAttemptCancelled(gen, tracker) },
+                isCancelled = { isAttemptCancelled(target, tracker) },
                 callTracker = tracker
             )
             when (resolution) {
@@ -309,257 +253,310 @@ class LiveConnection(
             }
         }
 
-        if (isAttemptCancelled(gen, tracker)) return AttemptOutcome.Cancelled
+        if (isAttemptCancelled(target, tracker)) return AttemptOutcome.Cancelled
 
         if (ttwid.isNullOrBlank()) {
-            ttwid = TikTokWebcastClient.fetchTtwid(
-                client = client,
+            ttwid = target.transport.fetchTtwid(
                 userAgent = plan.userAgent,
                 username = plan.username,
-                isCancelled = { isAttemptCancelled(gen, tracker) },
+                isCancelled = { isAttemptCancelled(target, tracker) },
                 callTracker = tracker
             )
         }
 
-        if (isAttemptCancelled(gen, tracker)) return AttemptOutcome.Cancelled
+        if (isAttemptCancelled(target, tracker)) return AttemptOutcome.Cancelled
         if (ttwid.isNullOrBlank()) return AttemptOutcome.MissingTtwid
         return AttemptOutcome.Online(roomId, ttwid)
     }
 
     private fun handleAttemptOutcome(
+        target: ConnectionRuntime,
         plan: AttemptPlan,
         tracker: CallTracker,
         outcome: AttemptOutcome
     ) {
-        val gen = plan.gen
         if (outcome is AttemptOutcome.Cancelled) {
-            finishAttempt(gen, tracker)
+            finishAttempt(target, tracker)
             return
         }
-        if (!isActive(gen) || currentTracker !== tracker) return
+        if (!isActive(target) || target.currentTracker !== tracker) return
         when (outcome) {
             AttemptOutcome.NotLive -> {
-                finishAttempt(gen, tracker)
-                stopForNotLiveOnMain(gen)
+                finishAttempt(target, tracker)
+                stopForNotLiveOnMain(target)
             }
             AttemptOutcome.TransientError, AttemptOutcome.Error -> {
-                finishAttempt(gen, tracker)
-                rotateTransport(clearRoom = true, clearTtwid = false)
-                scheduleReconnect(gen, fastRetry = false)
+                finishAttempt(target, tracker)
+                rotateTransport(target, clearRoom = true, clearTtwid = false)
+                scheduleReconnect(target, fastRetry = false)
             }
             AttemptOutcome.MissingTtwid -> {
-                finishAttempt(gen, tracker)
-                rotateTransport(clearRoom = false, clearTtwid = true)
-                scheduleReconnect(gen, fastRetry = false)
+                finishAttempt(target, tracker)
+                rotateTransport(target, clearRoom = false, clearTtwid = true)
+                scheduleReconnect(target, fastRetry = false)
             }
             is AttemptOutcome.Online -> {
-                finishAttempt(gen, tracker)
-                currentRoomId = outcome.roomId
-                currentTtwid = outcome.ttwid
-                openWebSocket(plan, outcome)
+                finishAttempt(target, tracker)
+                target.roomId = outcome.roomId
+                target.ttwid = outcome.ttwid
+                openWebSocket(target, plan, outcome)
             }
-            AttemptOutcome.Cancelled -> finishAttempt(gen, tracker)
+            AttemptOutcome.Cancelled -> finishAttempt(target, tracker)
         }
     }
 
-    private fun finishAttempt(gen: Int, tracker: CallTracker) {
-        if (generation.get() != gen || currentTracker !== tracker) return
-        currentTracker = null
-        attemptRunning = false
+    private fun finishAttempt(target: ConnectionRuntime, tracker: CallTracker) {
+        if (target.currentTracker !== tracker) return
+        target.currentTracker = null
+        target.attemptRunning = false
     }
 
-    private fun openWebSocket(plan: AttemptPlan, online: AttemptOutcome.Online) {
-        val gen = plan.gen
-        if (!isActive(gen)) return
-        val roomId = online.roomId
-        val ttwid = online.ttwid
+    private fun openWebSocket(
+        target: ConnectionRuntime,
+        plan: AttemptPlan,
+        online: AttemptOutcome.Online
+    ) {
+        if (!isActive(target)) return
+        target.socketOpenedAtMs = 0L
         val (lang, region) = TikTokWebcastClient.systemLocale()
         val wssUrl = TikTokWebcastClient.buildWssUrl(
             cdnHost = plan.host,
-            roomId = roomId,
+            roomId = online.roomId,
             language = lang,
             region = region,
             compress = plan.compress,
             heartbeatMs = TikTokWebcastClient.HEARTBEAT_INTERVAL_MS
         )
-        val request = Request.Builder()
-            .url(wssUrl)
-            .header("Cookie", "ttwid=$ttwid")
-            .header("User-Agent", plan.userAgent)
-            .header("Origin", "https://www.tiktok.com")
-            .header("Referer", "https://www.tiktok.com/")
-            .header("Accept-Language", TikTokWebcastClient.acceptLanguage(lang, region))
-            .header("Cache-Control", "no-cache")
-            .build()
+        val request = LiveSocketRequest(
+            url = wssUrl,
+            ttwid = online.ttwid,
+            userAgent = plan.userAgent,
+            acceptLanguage = TikTokWebcastClient.acceptLanguage(lang, region)
+        )
+        val token = Any()
+        val callbacks = object : LiveSocketCallbacks {
+            override fun onOpen() {
+                scheduler.post { handleSocketOpen(target, token, online.roomId, plan.username) }
+            }
 
-        val listener = object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                handler.post {
-                    if (isActive(gen) && socket === webSocket) {
-                        val now = nowMs()
-                        socketOpenedAtMs = now
-                        lastDataMs = now
-                        lastHeartbeatMs = now
-                        sendBinary(webSocket, TikTokProtoCodec.buildHeartbeat(roomId))
-                        sendBinary(webSocket, TikTokProtoCodec.buildEnterRoom(roomId))
-                        handler.removeCallbacks(watchdog)
-                        handler.postDelayed(watchdog, TikTokWebcastClient.WATCHDOG_TICK_MS)
-                        notifyState(
-                            LiveConnectionState.CONNECTED,
-                            LiveStatusFormatter.connected(plan.username)
-                        )
-                    } else {
-                        runCatching { webSocket.close(1000, REASON_STOPPED) }
-                    }
+            override fun onMessage(bytes: ByteArray) {
+                handleSocketMessage(target, token, bytes)
+            }
+
+            override fun onTextMessage() {
+                if (isActive(target) && target.socketToken === token) {
+                    target.lastDataMs = scheduler.nowMs()
                 }
             }
 
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                if (!isActive(gen) || socket !== webSocket) return
-                lastDataMs = nowMs()
-                val decoded = try {
-                    TikTokProtoCodec.decodeServerFrame(bytes.toByteArray())
-                } catch (_: Exception) {
-                    return
-                }
-                decoded.ackFrame?.let { sendBinary(webSocket, it) }
-                for (item in decoded.messages) {
-                    when (item) {
-                        TikTokProtoCodec.DecodedMessage.LiveEnded -> {
-                            handler.post {
-                                if (isActive(gen) && socket === webSocket) stopForNotLiveOnMain(gen)
-                            }
-                            return
-                        }
-                        is TikTokProtoCodec.DecodedMessage.Event -> {
-                            val event = item.event
-                            if (!deduplicator.accept(event.messageId)) continue
-                            handler.post {
-                                if (isActive(gen) && socket === webSocket) emitSafely(event)
-                            }
-                        }
-                    }
-                }
+            override fun onClosed() {
+                handleSocketTerminated(
+                    target,
+                    token,
+                    deviceBlocked = false,
+                    failure = false
+                )
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                if (isActive(gen) && socket === webSocket) {
-                    lastDataMs = nowMs()
-                }
-            }
-
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                runCatching { webSocket.close(1000, null) }
-            }
-
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                handleSocketTerminated(gen, webSocket, deviceBlocked = false, failure = false)
-            }
-
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                val handshakeMsg = response?.header("Handshake-Msg").orEmpty()
-                val deviceBlocked = handshakeMsg.equals("DEVICE_BLOCKED", ignoreCase = true)
-                handleSocketTerminated(gen, webSocket, deviceBlocked = deviceBlocked, failure = true)
+            override fun onFailure(deviceBlocked: Boolean) {
+                handleSocketTerminated(
+                    target,
+                    token,
+                    deviceBlocked = deviceBlocked,
+                    failure = true
+                )
             }
         }
-        socket = try {
-            client.newWebSocket(request, listener)
+        target.socketToken = token
+        val created = try {
+            target.transport.openWebSocket(request, callbacks)
         } catch (_: Exception) {
             null
         }
-        if (socket == null) {
-            handleSocketCreationFailure(gen)
+        if (!isActive(target) || target.socketToken !== token) {
+            created?.close(1000, REASON_STOPPED)
+            created?.cancel()
+            return
+        }
+        if (created == null) {
+            target.socketToken = null
+            handleSocketCreationFailure(target)
+            return
+        }
+        target.socket = created
+    }
+
+    private fun handleSocketOpen(
+        target: ConnectionRuntime,
+        token: Any,
+        roomId: String,
+        username: String
+    ) {
+        if (!isActive(target) || target.socketToken !== token) return
+        val activeSocket = target.socket ?: return
+        val now = scheduler.nowMs()
+        target.socketOpenedAtMs = now
+        target.lastDataMs = now
+        target.lastHeartbeatMs = now
+        sendBinary(activeSocket, TikTokProtoCodec.buildHeartbeat(roomId))
+        sendBinary(activeSocket, TikTokProtoCodec.buildEnterRoom(roomId))
+        scheduleWatchdog(target)
+        notifyState(LiveConnectionState.CONNECTED, LiveStatusFormatter.connected(username))
+    }
+
+    private fun handleSocketMessage(target: ConnectionRuntime, token: Any, bytes: ByteArray) {
+        if (!isActive(target) || target.socketToken !== token) return
+        val activeSocket = target.socket ?: return
+        target.lastDataMs = scheduler.nowMs()
+        val decoded = try {
+            TikTokProtoCodec.decodeServerFrame(bytes)
+        } catch (_: Exception) {
+            return
+        }
+        decoded.ackFrame?.let { sendBinary(activeSocket, it) }
+        for (item in decoded.messages) {
+            when (item) {
+                TikTokProtoCodec.DecodedMessage.LiveEnded -> {
+                    scheduler.post {
+                        if (isActive(target) && target.socketToken === token) stopForNotLiveOnMain(target)
+                    }
+                    return
+                }
+                is TikTokProtoCodec.DecodedMessage.Event -> {
+                    val event = item.event
+                    if (!target.deduplicator.accept(event.messageId)) continue
+                    scheduler.post {
+                        if (isActive(target) && target.socketToken === token) emitSafely(event)
+                    }
+                }
+            }
         }
     }
 
     private fun handleSocketTerminated(
-        gen: Int,
-        webSocket: WebSocket,
+        target: ConnectionRuntime,
+        token: Any,
         deviceBlocked: Boolean,
         failure: Boolean
     ) {
-        handler.post {
-            if (isActive(gen) && socket === webSocket) {
-                socket = null
-                handler.removeCallbacks(watchdog)
-                attemptRunning = false
-                val healthy = LiveSessionPolicy.isHealthySession(socketOpenedAtMs, nowMs())
-                if (healthy) {
-                    attempt = 0
+        scheduler.post {
+            if (!isActive(target) || target.socketToken !== token) return@post
+            target.socket = null
+            target.socketToken = null
+            scheduler.cancel(target.watchdogToken)
+            target.attemptRunning = false
+            val healthy = LiveSessionPolicy.isHealthySession(target.socketOpenedAtMs, scheduler.nowMs())
+            if (healthy) {
+                target.attempt = 0
+            }
+            rotateTransport(
+                target,
+                clearRoom = !healthy && target.attempt >= 2,
+                clearTtwid = if (failure) deviceBlocked || !healthy else false
+            )
+            scheduleReconnect(target, fastRetry = failure && deviceBlocked)
+        }
+    }
+
+    private fun handleSocketCreationFailure(target: ConnectionRuntime) {
+        if (!isActive(target)) return
+        target.attemptRunning = false
+        target.socketOpenedAtMs = 0L
+        rotateTransport(target, clearRoom = false, clearTtwid = true)
+        scheduleReconnect(target, fastRetry = false)
+    }
+
+    private fun rotateTransport(target: ConnectionRuntime, clearRoom: Boolean, clearTtwid: Boolean) {
+        target.cdnIndex = LiveSessionPolicy.nextCdnIndex(
+            target.cdnIndex,
+            TikTokWebcastClient.CDN_HOSTS.size
+        )
+        target.userAgent = TikTokWebcastClient.randomUserAgent()
+        if (clearTtwid) target.ttwid = null
+        if (clearRoom) target.roomId = ""
+        if (LiveSessionPolicy.shouldFlipCompress(target.attempt)) target.compress = !target.compress
+    }
+
+    private fun stopForNotLiveOnMain(target: ConnectionRuntime) {
+        if (!isActive(target)) return
+        disposeRuntime(target, REASON_NOT_LIVE)
+        notifyState(LiveConnectionState.OFFLINE, LiveStatusFormatter.notLive())
+    }
+
+    private fun scheduleReconnect(target: ConnectionRuntime, fastRetry: Boolean) {
+        if (!isActive(target)) return
+        val delay = if (fastRetry) {
+            FAST_RETRY_MS
+        } else {
+            ReconnectPolicy.delayMs(target.attempt)
+        }
+        target.attempt += 1
+        notifyState(LiveConnectionState.RECONNECTING, LiveStatusFormatter.reconnecting())
+        scheduler.cancel(target.reconnectToken)
+        scheduler.postDelayed(target.reconnectToken, delay) { beginConnectAttempt(target) }
+    }
+
+    private fun scheduleWatchdog(target: ConnectionRuntime) {
+        scheduler.cancel(target.watchdogToken)
+        scheduler.postDelayed(target.watchdogToken, TikTokWebcastClient.WATCHDOG_TICK_MS) {
+            runWatchdog(target)
+        }
+    }
+
+    private fun runWatchdog(target: ConnectionRuntime) {
+        if (!isActive(target)) return
+        val activeSocket = target.socket ?: return
+        val now = scheduler.nowMs()
+        when (
+            LiveSessionPolicy.watchdogAction(
+                nowMs = now,
+                lastDataMs = target.lastDataMs,
+                lastHeartbeatMs = target.lastHeartbeatMs,
+                staleTimeoutMs = TikTokWebcastClient.STALE_TIMEOUT_MS,
+                heartbeatIntervalMs = TikTokWebcastClient.HEARTBEAT_INTERVAL_MS
+            )
+        ) {
+            WatchdogAction.RECONNECT -> {
+                scheduler.cancel(target.watchdogToken)
+                target.socket = null
+                target.socketToken = null
+                activeSocket.close(1000, REASON_STALE)
+                activeSocket.cancel()
+                rotateTransport(target, clearRoom = target.attempt >= 2, clearTtwid = false)
+                scheduleReconnect(target, fastRetry = true)
+            }
+            WatchdogAction.HEARTBEAT -> {
+                if (target.roomId.isNotBlank()) {
+                    sendBinary(activeSocket, TikTokProtoCodec.buildHeartbeat(target.roomId))
+                    target.lastHeartbeatMs = now
                 }
-                rotateTransport(
-                    clearRoom = !healthy && attempt >= 2,
-                    clearTtwid = if (failure) deviceBlocked || !healthy else false
-                )
-                scheduleReconnect(gen, fastRetry = failure && deviceBlocked)
+                scheduleWatchdog(target)
+            }
+            WatchdogAction.NONE -> scheduleWatchdog(target)
+        }
+    }
+
+    private fun sendBinary(webSocket: LiveSocket, payload: ByteArray) {
+        if (payload.isEmpty()) return
+        runCatching { webSocket.send(payload) }
+    }
+
+    private fun registerNetwork(target: ConnectionRuntime) {
+        if (target.networkRegistration != null) return
+        target.networkRegistration = environment.registerNetwork {
+            scheduler.post {
+                if (isActive(target) && target.socket == null && !target.attemptRunning) {
+                    scheduler.cancel(target.reconnectToken)
+                    beginConnectAttempt(target)
+                }
             }
         }
     }
 
-    private fun handleSocketCreationFailure(gen: Int) {
-        if (!isActive(gen)) return
-        attemptRunning = false
-        rotateTransport(clearRoom = false, clearTtwid = true)
-        scheduleReconnect(gen, fastRetry = false)
-    }
-
-    private fun rotateTransport(clearRoom: Boolean, clearTtwid: Boolean) {
-        cdnIndex = LiveSessionPolicy.nextCdnIndex(cdnIndex, TikTokWebcastClient.CDN_HOSTS.size)
-        currentUserAgent = TikTokWebcastClient.randomUserAgent()
-        if (clearTtwid) currentTtwid = null
-        if (clearRoom) currentRoomId = ""
-        if (LiveSessionPolicy.shouldFlipCompress(attempt)) compress = !compress
-    }
-
-    private fun stopForNotLiveOnMain(gen: Int) {
-        if (!isActive(gen)) return
-        generation.incrementAndGet()
-        shutdownConnection(REASON_NOT_LIVE, LiveStatusFormatter.notLive())
-    }
-
-    private fun scheduleReconnect(gen: Int, fastRetry: Boolean) {
-        if (!isActive(gen)) return
-        val delay = if (fastRetry) {
-            FAST_RETRY_MS
-        } else {
-            ReconnectPolicy.delayMs(attempt)
-        }
-        attempt += 1
-        notifyState(LiveConnectionState.RECONNECTING, LiveStatusFormatter.reconnecting())
-        handler.removeCallbacks(reconnect)
-        handler.postDelayed(reconnect, delay)
-    }
-
-    private fun sendBinary(webSocket: WebSocket, payload: ByteArray) {
-        if (payload.isEmpty()) return
-        try {
-            webSocket.send(payload.toByteString())
-        } catch (_: Exception) {
-            // The WebSocket failure callback schedules a reconnect.
-        }
-    }
-
-    private fun registerNetwork() {
-        if (networkRegistered) return
-        try {
-            val manager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return
-            manager.registerDefaultNetworkCallback(networkCallback)
-            networkRegistered = true
-        } catch (_: Exception) {
-            networkRegistered = false
-        }
-    }
-
-    private fun unregisterNetwork() {
-        if (!networkRegistered) return
-        try {
-            val manager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            manager?.unregisterNetworkCallback(networkCallback)
-        } catch (_: Exception) {
-            // Callback may already be unregistered.
-        }
-        networkRegistered = false
+    private fun unregisterNetwork(target: ConnectionRuntime) {
+        val registration = target.networkRegistration ?: return
+        target.networkRegistration = null
+        registration.unregister()
     }
 
     private fun notifyState(state: LiveConnectionState, message: String?) {
@@ -577,8 +574,6 @@ class LiveConnection(
             // Listener errors must not break event delivery.
         }
     }
-
-    private fun nowMs(): Long = SystemClock.elapsedRealtime()
 
     /**
      * Connection timing constants.

@@ -76,14 +76,6 @@ internal fun runOnMain(handler: Handler, block: () -> Unit) {
     }
 }
 
-/** Applies brief-mode truncation for comments before speech preparation. */
-internal fun speechEventForMode(readMode: String, event: PulseEvent): PulseEvent =
-    if (readMode == StudioDataCodec.READ_MODE_BRIEF && event.type == EventType.COMMENT) {
-        event.copy(text = event.text.take(120))
-    } else {
-        event
-    }
-
 private class SessionEventProcessor(private val session: StudioSession) {
     fun process(event: PulseEvent) {
         recordEvent(event)
@@ -136,23 +128,14 @@ private class SessionEventProcessor(private val session: StudioSession) {
     }
 
     private fun processSpeech(event: PulseEvent, matchingRules: List<StudioRule>) {
-        if (!session.data.ttsEnabled || !isSpeechAllowed(event, matchingRules)) return
-        val spoken = TtsPolicy.prepare(
-            speechEventForMode(session.data.readMode, event),
-            session.data.settings,
-            session.lastQueuedTts ?: session.data.history.firstOrNull()
-        )
-        if (spoken == null) return
-        session.speech.enqueue(spoken, priority = event.type == EventType.GIFT)
-        if (event.type == EventType.COMMENT) session.lastQueuedTts = spoken
+        val delivered = session.speechDispatcher.deliver(
+            event = event,
+            data = session.data,
+            matchingRules = matchingRules,
+            lastQueuedTts = session.lastQueuedTts
+        ) ?: return
+        if (delivered.rememberAsLastComment) session.lastQueuedTts = delivered.text
         if (session.data.events.isNotEmpty()) session.data.events[0] = event.copy(read = true)
-    }
-
-    private fun isSpeechAllowed(event: PulseEvent, matchingRules: List<StudioRule>): Boolean {
-        val ruleControlsTts = session.data.rules.any {
-            it.enabled && it.type == event.type && it.action == RuleAction.TTS
-        }
-        return !ruleControlsTts || matchingRules.any { it.action == RuleAction.TTS }
     }
 
     private fun applyRules(event: PulseEvent, matchingRules: List<StudioRule>) {
@@ -215,6 +198,8 @@ class StudioSession private constructor(context: Context) {
     /** Native Slovak speech engine. */
     val speech = NativeSpeech(appContext, ::handleSpeechFinished, ::handleSpeechFailure)
 
+    internal val speechDispatcher = SpeechDispatcher(speech::enqueue)
+
     /** Device-generated event tone player. */
     val sounds = PulseSounds()
 
@@ -245,16 +230,27 @@ class StudioSession private constructor(context: Context) {
     /** Persists current studio data and returns true on success. */
     fun persist(): Boolean = store.save(data)
 
-    /** Releases resources when the UI and background service are both idle. */
+    /**
+     * Clears per-connection speech, gift and duplicate state so a reconnect starts fresh.
+     */
+    internal fun clearLiveSessionState() {
+        speech.stop()
+        giftSounds.clear()
+        giftDeduplicator.clear()
+        lastQueuedTts = null
+    }
+
+    /**
+     * Releases transient resources when the UI and background service are both idle.
+     *
+     * The singleton session and its TTS engine remain valid so an open activity or a later
+     * reconnect never references closed resources.
+     */
     fun releaseIfIdle() {
         if (data.liveEnabled || liveConnection.isActive()) return
-        speech.close()
-        giftSounds.clear()
-        sounds.close()
+        clearLiveSessionState()
         liveConnection.close()
-        synchronized(COMPANION_LOCK) {
-            if (instance === this) instance = null
-        }
+        sounds.close()
     }
 
     private fun handleLiveEvent(event: PulseEvent) {
@@ -268,6 +264,9 @@ class StudioSession private constructor(context: Context) {
             val formatted = LiveStatusFormatter.format(state, data.liveUsername, message)
             data.liveState = state
             data.liveStatusMessage = formatted
+            if (state == LiveConnectionState.OFFLINE) {
+                clearLiveSessionState()
+            }
             if (state == LiveConnectionState.OFFLINE && formatted == LiveStatusFormatter.NOT_LIVE) {
                 data.liveEnabled = false
             }

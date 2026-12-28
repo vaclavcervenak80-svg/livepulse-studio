@@ -240,6 +240,56 @@ class DomainTest {
         assertTrue(LiveSessionPolicy.shouldFlipCompress(1))
     }
 
+    /** Verifies extreme gift values cannot overflow goal progress. */
+    @Test fun extremeGiftValuesCannotOverflowGoalProgress() {
+        val pointsGoal = StudioGoal(30, "Body", GoalType.POINTS, 1_000_000, progress = 999_999)
+        val points = GoalProgress.apply(
+            pointsGoal,
+            PulseEvent(30L, EventType.GIFT, "Miro", amount = Int.MAX_VALUE)
+        )
+        assertEquals(1_000_000, points.progress)
+        assertTrue(points.completed)
+
+        val giftGoal = StudioGoal(31, "Darčeky", GoalType.GIFTS, 1_000_000, progress = 999_999)
+        val gifts = GoalProgress.apply(
+            giftGoal,
+            PulseEvent(31L, EventType.GIFT, "Miro", amount = Int.MAX_VALUE, comboCount = Int.MAX_VALUE)
+        )
+        assertEquals(1_000_000, gifts.progress)
+        assertTrue(gifts.completed)
+    }
+
+    /** Verifies disconnect cleanup clears message, gift and sound caches. */
+    @Test fun cleanupClearsDeduplicatorsAndSoundCooldown() {
+        val messages = MessageDeduplicator(10)
+        assertTrue(messages.accept("m-1"))
+        assertFalse(messages.accept("m-1"))
+        messages.clear()
+        assertTrue(messages.accept("m-1"))
+
+        val gifts = GiftMessageDeduplicator(10)
+        val gift = PulseEvent(40, EventType.GIFT, "@jana", messageId = "g-1", giftId = "rose", giftName = "Rose")
+        assertTrue(gifts.accept(gift))
+        assertFalse(gifts.accept(gift.copy()))
+        gifts.clear()
+        assertTrue(gifts.accept(gift.copy()))
+
+        var time = 1_000L
+        val queue = GiftSoundQueue(capacity = 2, cooldownMs = 500, now = { time })
+        assertTrue(queue.enqueue(GiftSoundId.RUZICKA))
+        assertEquals(GiftSoundId.RUZICKA, queue.dequeue())
+        assertFalse(queue.enqueue(GiftSoundId.RUZICKA))
+        queue.clear()
+        assertTrue(queue.enqueue(GiftSoundId.RUZICKA))
+    }
+
+    /** Verifies comments containing only emoji, brackets or symbols stay silent. */
+    @Test fun filterOnlyCommentsStaySilent() {
+        val comment = PulseEvent(50, EventType.COMMENT, "@jana", "😀🎉 [skryté] {tajné} ★")
+        assertNull(TtsPolicy.prepare(comment, settings))
+        assertNull(TtsPolicy.cleanForSpeech(comment.text))
+    }
+
     /** Verifies the parserCopiesRewritesMalformedAndMissingCountSafely scenario. */
     @Test fun parserCopiesRewritesMalformedAndMissingCountSafely() {
         val missingCount = PulseEvent(22, EventType.GIFT, "@peter", amount = 100, giftId = "rose", giftName = "Rose", comboCount = 0)

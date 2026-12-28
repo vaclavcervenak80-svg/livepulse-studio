@@ -27,6 +27,7 @@ class LiveReadingService : Service() {
     private lateinit var session: StudioSession
     private lateinit var notifier: LiveReadingNotifier
     private var wakeLock: LiveReadingWakeLock? = null
+    private var timeoutHandled = false
 
     private val sessionListener = object : StudioListener {
         override fun onLiveStatusChanged(state: LiveConnectionState, status: String) {
@@ -79,6 +80,20 @@ class LiveReadingService : Service() {
     }
 
     /**
+     * Handles the Android 15 short-service timeout callback.
+     */
+    override fun onTimeout(startId: Int) {
+        handleSystemTimeout()
+    }
+
+    /**
+     * Handles the Android 15 dataSync foreground-service time limit by disconnecting cleanly.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        handleSystemTimeout()
+    }
+
+    /**
      * Releases resources, unregisters the listener and stops foreground mode.
      */
     override fun onDestroy() {
@@ -101,7 +116,17 @@ class LiveReadingService : Service() {
         }
     }
 
+    private fun handleSystemTimeout() {
+        if (timeoutHandled) return
+        timeoutHandled = true
+        if (::session.isInitialized) {
+            session.disconnectAfterSystemTimeout()
+        }
+        stopForegroundAndSelf()
+    }
+
     private fun handleStart(username: String) {
+        timeoutHandled = false
         startAsForeground()
         wakeLock?.acquire()
         val target = username.trim().ifBlank { session.data.liveUsername.trim() }

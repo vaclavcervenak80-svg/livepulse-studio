@@ -279,22 +279,29 @@ object TikTokWebcastClient {
         }
     }
 
-    private fun executeRequest(
+    private fun <T> withResponse(
         client: OkHttpClient,
         request: Request,
-        callTracker: CallTracker?
-    ): Response? {
+        callTracker: CallTracker?,
+        fallback: T,
+        block: (Response) -> T
+    ): T {
         val call = client.newCall(request)
         callTracker?.track(call)
         return try {
             if (callTracker?.isCancelled() == true) {
                 call.cancel()
-                null
+                fallback
             } else {
-                call.execute()
+                val response = call.execute()
+                try {
+                    block(response)
+                } finally {
+                    runCatching { response.close() }
+                }
             }
         } catch (_: Exception) {
-            null
+            fallback
         } finally {
             callTracker?.clear(call)
         }
@@ -329,22 +336,26 @@ object TikTokWebcastClient {
             .header(HEADER_ACCEPT_LANGUAGE, acceptLanguage(lang, region))
             .get()
             .build()
-        val response = executeRequest(client, req, callTracker) ?: return RoomResolution.TransientError(ERROR_NETWORK)
-        return try {
-            response.use { resp ->
+        return withResponse(
+            client,
+            req,
+            callTracker,
+            RoomResolution.TransientError(ERROR_NETWORK)
+        ) { resp ->
+            try {
                 val ttwid = extractTtwidFromHeaders(resp.headers(HEADER_SET_COOKIE))
                 if (resp.code == 403 || resp.code == 429) {
-                    return RoomResolution.TransientError(httpError(resp.code))
+                    return@withResponse RoomResolution.TransientError(httpError(resp.code))
                 }
                 val body = readLimitedBody(resp, MAX_JSON_BODY_BYTES)
-                    ?: return RoomResolution.TransientError(ERROR_BODY_TOO_LARGE)
+                    ?: return@withResponse RoomResolution.TransientError(ERROR_BODY_TOO_LARGE)
                 if (!resp.isSuccessful && body.isBlank()) {
-                    return RoomResolution.TransientError(httpError(resp.code))
+                    return@withResponse RoomResolution.TransientError(httpError(resp.code))
                 }
                 parseApiLiveRoomJson(body, resp.code, ttwid)
+            } catch (_: Exception) {
+                RoomResolution.TransientError(ERROR_RESPONSE)
             }
-        } catch (_: Exception) {
-            RoomResolution.TransientError(ERROR_RESPONSE)
         }
     }
 
@@ -365,22 +376,26 @@ object TikTokWebcastClient {
             .header(HEADER_REFERER, TIKTOK_HOME_URL)
             .get()
             .build()
-        val response = executeRequest(client, req, callTracker) ?: return RoomResolution.TransientError(ERROR_NETWORK)
-        return try {
-            response.use { resp ->
+        return withResponse(
+            client,
+            req,
+            callTracker,
+            RoomResolution.TransientError(ERROR_NETWORK)
+        ) { resp ->
+            try {
                 val ttwid = extractTtwidFromHeaders(resp.headers(HEADER_SET_COOKIE))
                 if (resp.code == 403 || resp.code == 429) {
-                    return RoomResolution.TransientError(httpError(resp.code))
+                    return@withResponse RoomResolution.TransientError(httpError(resp.code))
                 }
                 if (resp.code == 404) {
-                    return RoomResolution.UserNotFound
+                    return@withResponse RoomResolution.UserNotFound
                 }
                 val html = readLimitedBody(resp, MAX_HTML_BODY_BYTES)
-                    ?: return RoomResolution.TransientError(ERROR_BODY_TOO_LARGE)
+                    ?: return@withResponse RoomResolution.TransientError(ERROR_BODY_TOO_LARGE)
                 parseSigiHtml(html, ttwid, routeName)
+            } catch (_: Exception) {
+                RoomResolution.TransientError(ERROR_RESPONSE)
             }
-        } catch (_: Exception) {
-            RoomResolution.TransientError(ERROR_RESPONSE)
         }
     }
 
@@ -419,15 +434,20 @@ object TikTokWebcastClient {
         if (!ttwid.isNullOrBlank()) {
             builder.header(HEADER_COOKIE, "$COOKIE_TTWID=$ttwid")
         }
-        val response = executeRequest(client, builder.build(), callTracker) ?: return RoomInfoCheck.Unknown
-        return try {
-            response.use { resp ->
-                if (!resp.isSuccessful) return RoomInfoCheck.Unknown
-                val body = readLimitedBody(resp, MAX_JSON_BODY_BYTES) ?: return RoomInfoCheck.Unknown
-                parseRoomInfoJson(body)
-            }
-        } catch (_: Exception) {
+        return withResponse(
+            client,
+            builder.build(),
+            callTracker,
             RoomInfoCheck.Unknown
+        ) { resp ->
+            try {
+                if (!resp.isSuccessful) return@withResponse RoomInfoCheck.Unknown
+                val body = readLimitedBody(resp, MAX_JSON_BODY_BYTES)
+                    ?: return@withResponse RoomInfoCheck.Unknown
+                parseRoomInfoJson(body)
+            } catch (_: Exception) {
+                RoomInfoCheck.Unknown
+            }
         }
     }
 
@@ -461,13 +481,10 @@ object TikTokWebcastClient {
                 .header(HEADER_ACCEPT_LANGUAGE, acceptLanguage(lang, region))
                 .get()
                 .build()
-            val response = executeRequest(client, req, callTracker)
-            if (response != null) {
-                response.use { resp ->
-                    val ttwid = extractTtwidFromHeaders(resp.headers(HEADER_SET_COOKIE))
-                    if (!ttwid.isNullOrBlank()) return ttwid
-                }
+            val ttwid = withResponse<String?>(client, req, callTracker, null) { resp ->
+                extractTtwidFromHeaders(resp.headers(HEADER_SET_COOKIE))
             }
+            if (!ttwid.isNullOrBlank()) return ttwid
             val cancelledForRetry = isCancelled() || callTracker?.isCancelled() == true
             if (shouldWaitBeforeRetry(attempt, totalAttempts, retryDelayMs, cancelledForRetry)) {
                 try {

@@ -58,7 +58,7 @@ Aplikácia zobrazuje iba zrozumiteľné slovenské stavy a nikdy neukladá citli
 ## Verzia a artefakt
 
 - `applicationId`: `sk.livepulse.studio`
-- Verzia: `1.1.3` (`versionCode 5`)
+- Verzia: `1.1.6` (`versionCode 8`)
 - Artefakt: `livepulse-studio-debug-apk`
 - Min SDK: 26, target SDK: 35
 

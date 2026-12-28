@@ -17,7 +17,7 @@ ani prihlásenie; na čítanie LIVE potrebuje internetové pripojenie.
 Debug APK vznikne v `app/build/outputs/apk/debug/app-debug.apk`. V GitHub Actions
 sa pri každom pushi a pull requeste nahrá ako artefakt
 `livepulse-studio-debug-apk`. Workflow overuje package `sk.livepulse.studio`,
-verziu `1.1.3` a versionCode `5` a pridáva SHA-256 do summary.
+verziu `1.1.6` a versionCode `8` a pridáva SHA-256 do summary.
 
 ## Funkcie
 

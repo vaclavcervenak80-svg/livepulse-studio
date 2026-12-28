@@ -97,6 +97,7 @@ class MainActivity : Activity() {
     /** Registers the session listener and refreshes status when visible. */
     override fun onStart() {
         super.onStart()
+        session = StudioSession.get(this)
         if (!listenerRegistered) {
             session.registerListener(sessionListener)
             listenerRegistered = true
@@ -979,7 +980,7 @@ class MainActivity : Activity() {
     private fun aboutCard() {
         card {
             label("O aplikácii")
-            label("LivePulse Studio · verzia 1.1.5 (7)")
+            label("LivePulse Studio · verzia 1.1.6 (8)")
             label(getString(R.string.app_signature))
             label("Natívna slovenská Android aplikácia pre čítanie TikTok LIVE komentárov, veľkých darčekov, pravidlá, body a ciele.")
         }
@@ -1059,28 +1060,32 @@ class MainActivity : Activity() {
         existing: StudioRule?,
         form: RuleForm
     ) {
-        val name = form.name
-        val ruleName = name.text.toString().trim()
+        val rule = readRuleForm(existing, form) ?: return
+        val index = data.rules.indexOfFirst { it.id == rule.id }
+        if (existing == null) {
+            data.rules.add(rule)
+        } else if (index >= 0) {
+            data.rules[index] = rule
+        }
+        session.persist()
+        dialog.dismiss()
+        render()
+    }
+
+    private fun readRuleForm(existing: StudioRule?, form: RuleForm): StudioRule? {
+        val ruleName = form.name.text.toString().trim()
         if (ruleName.isBlank()) {
-            name.error = "Zadaj názov"
-            name.announceForAccessibility("Zadaj názov pravidla")
-            return
+            form.name.error = "Zadaj názov"
+            form.name.announceForAccessibility("Zadaj názov pravidla")
+            return null
         }
-        val condition = form.condition
-        val value = form.value
-        val selectedCondition = RuleCondition.entries.getOrNull(condition.selectedItemPosition) ?: RuleCondition.ANY
-        val conditionValue = value.text.toString().trim()
-        if (selectedCondition != RuleCondition.ANY && conditionValue.isBlank()) {
-            value.error = "Zadaj podmienku"
-            return
-        }
-        if (selectedCondition == RuleCondition.MINIMUM && conditionValue.toIntOrNull() == null) {
-            value.error = "Zadaj číselný prah"
-            return
-        }
+        val selectedCondition = RuleCondition.entries.getOrNull(form.condition.selectedItemPosition)
+            ?: RuleCondition.ANY
+        val conditionValue = form.value.text.toString().trim()
+        if (!validateRuleCondition(form.value, selectedCondition, conditionValue)) return null
         val selectedType = EventType.entries.getOrNull(form.type.selectedItemPosition) ?: EventType.COMMENT
         val selectedAction = RuleAction.entries.getOrNull(form.action.selectedItemPosition) ?: RuleAction.TTS
-        val rule = StudioRule(
+        return StudioRule(
             existing?.id ?: nextId(),
             ruleName.take(StudioDataCodec.MAX_NAME),
             selectedType,
@@ -1089,10 +1094,23 @@ class MainActivity : Activity() {
             selectedAction,
             existing?.enabled ?: true
         )
-        if (existing == null) data.rules.add(rule) else replaceRule(rule)
-        session.persist()
-        dialog.dismiss()
-        render()
+    }
+
+    private fun validateRuleCondition(
+        valueView: EditText,
+        condition: RuleCondition,
+        conditionValue: String
+    ): Boolean {
+        if (condition == RuleCondition.ANY) return true
+        if (conditionValue.isBlank()) {
+            valueView.error = "Zadaj podmienku"
+            return false
+        }
+        if (condition == RuleCondition.MINIMUM && conditionValue.toIntOrNull() == null) {
+            valueView.error = "Zadaj číselný prah"
+            return false
+        }
+        return true
     }
 
     private fun editGoal(existing: StudioGoal?) {
