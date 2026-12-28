@@ -6,11 +6,15 @@ import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.zip.GZIPOutputStream
 
+/**
+ * Unit tests for username parsing, protobuf codec and room resolution.
+ */
 class TikTokLiveConnectionTest {
     private val settings = TtsSettings(giftThreshold = 100)
 
     // --- Username parsing ---
 
+    /** Verifies the parsesPlainAndAtPrefixedUsernames scenario. */
     @Test fun parsesPlainAndAtPrefixedUsernames() {
         assertEquals("vaclav_sk", TikTokUsernameParser.parse("vaclav_sk"))
         assertEquals("vaclav_sk", TikTokUsernameParser.parse("@vaclav_sk"))
@@ -18,6 +22,7 @@ class TikTokLiveConnectionTest {
         assertEquals("creator123", TikTokUsernameParser.parse("@@creator123"))
     }
 
+    /** Verifies the parsesTikTokProfileAndLiveUrls scenario. */
     @Test fun parsesTikTokProfileAndLiveUrls() {
         assertEquals("mojkanal", TikTokUsernameParser.parse("https://www.tiktok.com/@mojkanal"))
         assertEquals("mojkanal", TikTokUsernameParser.parse("https://www.tiktok.com/@mojkanal/live"))
@@ -26,6 +31,7 @@ class TikTokLiveConnectionTest {
         assertEquals("mojkanal", TikTokUsernameParser.parse("@mojkanal/live?foo=bar"))
     }
 
+    /** Verifies the rejectsBlankAndInvalidUsernames scenario. */
     @Test fun rejectsBlankAndInvalidUsernames() {
         assertNull(TikTokUsernameParser.parse(""))
         assertNull(TikTokUsernameParser.parse("   "))
@@ -38,6 +44,7 @@ class TikTokLiveConnectionTest {
 
     // --- Connection state messages ---
 
+    /** Verifies the formatsClearSlovakTalkBackStatuses scenario. */
     @Test fun formatsClearSlovakTalkBackStatuses() {
         assertEquals("Odpojené", LiveStatusFormatter.format(LiveConnectionState.OFFLINE, "vaclav", null))
         assertEquals("Pripájam…", LiveStatusFormatter.format(LiveConnectionState.CONNECTING, "vaclav", null))
@@ -63,6 +70,7 @@ class TikTokLiveConnectionTest {
         )
     }
 
+    /** Verifies the neverExposesTechnicalTermsInUserFacingLabels scenario. */
     @Test fun neverExposesTechnicalTermsInUserFacingLabels() {
         val forbidden = listOf("konektor", "connector", "kľúč", "key", "token", "api", "podpis", "sign", "websocket", "euler", "endpoint", "http")
         val allLabels = LiveConnectionState.entries.map { it.label } +
@@ -85,6 +93,7 @@ class TikTokLiveConnectionTest {
 
     // --- Comment filtering ---
 
+    /** Verifies the filtersEmojiAllBracketTypesSymbolsAndSpam scenario. */
     @Test fun filtersEmojiAllBracketTypesSymbolsAndSpam() {
         val event = PulseEvent(
             id = 1L,
@@ -107,6 +116,7 @@ class TikTokLiveConnectionTest {
 
     // --- Protobuf codec & TikTok event decoding ---
 
+    /** Verifies the buildsHeartbeatEnterRoomAndAckFrames scenario. */
     @Test fun buildsHeartbeatEnterRoomAndAckFrames() {
         val hb = TikTokProtoCodec.decodePushFrame(TikTokProtoCodec.buildHeartbeat("7456789012345678901"))
         assertEquals("hb", hb.payloadType)
@@ -124,6 +134,7 @@ class TikTokLiveConnectionTest {
         assertArrayEquals(byteArrayOf(1, 2, 3), ack.payload)
     }
 
+    /** Verifies the decodesGzippedChatFollowShareLikeGiftAndLiveEndedFrames scenario. */
     @Test fun decodesGzippedChatFollowShareLikeGiftAndLiveEndedFrames() {
         val userBytes = TikTokProtoCodec.encode {
             writeString(3, "Jana SK")
@@ -225,6 +236,7 @@ class TikTokLiveConnectionTest {
 
     // --- Room resolution, ttwid cookie & WSS URL ---
 
+    /** Verifies the parsesApiLiveRoomResponses scenario. */
     @Test fun parsesApiLiveRoomResponses() {
         val online = TikTokWebcastClient.parseApiLiveRoomJson(
             """{"statusCode":0,"data":{"user":{"id":"123","roomId":"987654321","status":2},"liveRoom":{"status":2}}}""",
@@ -252,6 +264,7 @@ class TikTokLiveConnectionTest {
         )
     }
 
+    /** Verifies the parsesSigiHtmlLiveAndProfileFallbacks scenario. */
     @Test fun parsesSigiHtmlLiveAndProfileFallbacks() {
         val liveHtml = """
             <html><head></head><body>
@@ -280,6 +293,7 @@ class TikTokLiveConnectionTest {
         )
     }
 
+    /** Verifies the extractsTtwidAndBuildsLocaleSafeWssUrl scenario. */
     @Test fun extractsTtwidAndBuildsLocaleSafeWssUrl() {
         val ttwid = TikTokWebcastClient.extractTtwidFromHeaders(
             listOf(

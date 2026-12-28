@@ -10,6 +10,14 @@ import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
+private const val MSG_TTS_INIT_FAILED = "Systémové čítanie textu sa nepodarilo spustiť."
+private const val MSG_TTS_LANGUAGE_MISSING = "Slovenský hlas nie je dostupný. Skontroluj hlasové dáta v Androide."
+private const val MSG_TTS_READ_FAILED = "Text sa nepodarilo prečítať."
+private const val MSG_TTS_ENQUEUE_FAILED = "Text sa nepodarilo zaradiť do hlasovej fronty."
+
+/**
+ * Wrapper around Android TextToSpeech with a bounded priority speech queue.
+ */
 class NativeSpeech(
     context: Context,
     private val onFinished: (String) -> Unit,
@@ -32,10 +40,13 @@ class NativeSpeech(
     private var pitch = 1f
     private val utteranceCounter = AtomicLong(0L)
 
+    /**
+     * Initializes the Slovak TTS engine and starts speech processing.
+     */
     override fun onInit(status: Int) {
         if (status != TextToSpeech.SUCCESS) {
             ready = false
-            notifyFailure("Systémové čítanie textu sa nepodarilo spustiť.")
+            notifyFailure(MSG_TTS_INIT_FAILED)
             return
         }
         val tts = engine ?: return
@@ -45,38 +56,19 @@ class NativeSpeech(
                 languageResult == TextToSpeech.LANG_NOT_SUPPORTED
             ) {
                 ready = false
-                notifyFailure("Slovenský hlas nie je dostupný. Skontroluj hlasové dáta v Androide.")
+                notifyFailure(MSG_TTS_LANGUAGE_MISSING)
                 return
             }
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) = Unit
 
                 override fun onError(utteranceId: String?) {
-                    val failed = synchronized(this@NativeSpeech) {
-                        if (utteranceId == null || utteranceId == currentUtteranceId) {
-                            val previous = current
-                            current = null
-                            currentUtteranceId = ""
-                            previous
-                        } else {
-                            null
-                        }
-                    }
-                    if (failed != null) notifyFailure("Text sa nepodarilo prečítať.")
+                    if (consumeCurrent(utteranceId) != null) notifyFailure(MSG_TTS_READ_FAILED)
                     speakNext()
                 }
 
                 override fun onDone(utteranceId: String?) {
-                    val spoken = synchronized(this@NativeSpeech) {
-                        if (utteranceId == null || utteranceId == currentUtteranceId) {
-                            val previous = current
-                            current = null
-                            currentUtteranceId = ""
-                            previous
-                        } else {
-                            null
-                        }
-                    }
+                    val spoken = consumeCurrent(utteranceId)
                     if (spoken != null) {
                         try {
                             onFinished(spoken.text)
@@ -95,10 +87,13 @@ class NativeSpeech(
             speakNext()
         } catch (_: Exception) {
             ready = false
-            notifyFailure("Systémové čítanie textu sa nepodarilo spustiť.")
+            notifyFailure(MSG_TTS_INIT_FAILED)
         }
     }
 
+    /**
+     * Enqueues text for speech and returns true when accepted.
+     */
     fun enqueue(text: String, priority: Boolean = false): Boolean {
         val accepted = synchronized(this) {
             if (closed) false else queue.offer(text, priority)
@@ -107,12 +102,18 @@ class NativeSpeech(
         return accepted
     }
 
+    /**
+     * Applies speech speed and pitch settings within safe bounds.
+     */
     @Synchronized
     fun configure(settings: TtsSettings) {
         speed = settings.speed.coerceIn(0.5f, 2f)
         pitch = settings.pitch.coerceIn(0.5f, 2f)
     }
 
+    /**
+     * Pauses speech and returns the current utterance to the queue front.
+     */
     @Synchronized
     fun pause() {
         if (!paused) {
@@ -124,40 +125,30 @@ class NativeSpeech(
         }
     }
 
+    /**
+     * Resumes speech processing after a pause.
+     */
     fun resume() {
         synchronized(this) { paused = false }
         speakNext()
     }
 
+    /**
+     * Starts the next queued utterance when the engine is ready and not busy.
+     */
     fun speakNext() {
         synchronized(this) {
-            if (!ready || paused || closed || current != null) return
+            if (!canStartNext()) return
             val orb = engine ?: return
             val next = queue.poll() ?: return
-            val utteranceId = "pulse-${utteranceCounter.incrementAndGet()}"
-            current = next
-            currentUtteranceId = utteranceId
-            try {
-                orb.setSpeechRate(speed)
-                orb.setPitch(pitch)
-                val result = orb.speak(next.text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-                if (result == TextToSpeech.ERROR) {
-                    current = null
-                    currentUtteranceId = ""
-                    notifyFailure("Text sa nepodarilo zaradiť do hlasovej fronty.")
-                }
-            } catch (_: Exception) {
-                current = null
-                currentUtteranceId = ""
-                notifyFailure("Text sa nepodarilo prečítať.")
-            }
+            speakItem(orb, next)
         }
-        val shouldContinue = synchronized(this) {
-            !closed && ready && !paused && current == null && queue.size() > 0
-        }
-        if (shouldContinue) speakNext()
+        if (shouldContinue()) speakNext()
     }
 
+    /**
+     * Stops current speech and clears the pending queue.
+     */
     @Synchronized
     fun stop() {
         runCatching { engine?.stop() }
@@ -167,15 +158,24 @@ class NativeSpeech(
         paused = false
     }
 
+    /**
+     * Returns true while speech playback is paused.
+     */
     @Synchronized
     fun isPaused(): Boolean = paused
 
+    /**
+     * Returns a Slovak TalkBack description of the current speech queue.
+     */
     @Synchronized
     fun queueDescription(): String {
         val total = queue.size() + if (current == null) 0 else 1
         return "$total položiek vo fronte z $MAX_QUEUE_ITEMS${if (paused) " · pozastavená" else ""}"
     }
 
+    /**
+     * Shuts down the TTS engine and clears all queued speech.
+     */
     fun close() {
         synchronized(this) {
             if (closed) return
@@ -192,6 +192,45 @@ class NativeSpeech(
         }
     }
 
+    private fun canStartNext(): Boolean = isRunning() && current == null
+
+    private fun isRunning(): Boolean = !closed && ready && !paused
+
+    private fun shouldContinue(): Boolean = synchronized(this) {
+        isRunning() && current == null && queue.size() > 0
+    }
+
+    private fun speakItem(orb: TextToSpeech, next: SpeechQueue.Item) {
+        val utteranceId = "pulse-${utteranceCounter.incrementAndGet()}"
+        current = next
+        currentUtteranceId = utteranceId
+        try {
+            orb.setSpeechRate(speed)
+            orb.setPitch(pitch)
+            val result = orb.speak(next.text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            if (result == TextToSpeech.ERROR) failCurrent(MSG_TTS_ENQUEUE_FAILED)
+        } catch (_: Exception) {
+            failCurrent(MSG_TTS_READ_FAILED)
+        }
+    }
+
+    private fun failCurrent(message: String) {
+        current = null
+        currentUtteranceId = ""
+        notifyFailure(message)
+    }
+
+    private fun consumeCurrent(utteranceId: String?): SpeechQueue.Item? = synchronized(this) {
+        if (utteranceId == null || utteranceId == currentUtteranceId) {
+            val previous = current
+            current = null
+            currentUtteranceId = ""
+            previous
+        } else {
+            null
+        }
+    }
+
     private fun notifyFailure(message: String) {
         try {
             onFailure(message)
@@ -200,15 +239,24 @@ class NativeSpeech(
         }
     }
 
+    /**
+     * Queue size constant used by the speech subsystem.
+     */
     companion object {
         const val MAX_QUEUE_ITEMS = 30
     }
 }
 
+/**
+ * Device-generated tone player for event and gift sound effects.
+ */
 class PulseSounds {
     private var tone: ToneGenerator? = null
     private var toneVolume = -1
 
+    /**
+     * Plays the configured tone for an event type.
+     */
     @Synchronized
     fun play(type: EventType, volume: Int = 70) {
         val generator = ensureTone(volume) ?: return
@@ -222,6 +270,9 @@ class PulseSounds {
         runCatching { generator.startTone(sound, EVENT_TONE_MS) }
     }
 
+    /**
+     * Plays the approved tone for a gift sound identifier.
+     */
     @Synchronized
     fun playGift(soundId: GiftSoundId, volume: Int = 70) {
         val generator = ensureTone(volume) ?: return
@@ -240,6 +291,9 @@ class PulseSounds {
         runCatching { generator.startTone(toneType, GIFT_TONE_MS) }
     }
 
+    /**
+     * Releases the underlying tone generator.
+     */
     @Synchronized
     fun close() {
         runCatching { tone?.release() }
@@ -261,12 +315,18 @@ class PulseSounds {
         return tone
     }
 
+    /**
+     * Tone duration constants for events and gifts.
+     */
     companion object {
         private const val EVENT_TONE_MS = 180
         private const val GIFT_TONE_MS = 260
     }
 }
 
+/**
+ * Sequential player for queued gift sounds with cooldown support.
+ */
 class GiftSoundPlayer(private val sounds: PulseSounds) {
     private val handler = Handler(Looper.getMainLooper())
     private var queue = GiftSoundQueue(capacity = MAX_QUEUE_ITEMS, cooldownMs = 500L)
@@ -279,6 +339,9 @@ class GiftSoundPlayer(private val sounds: PulseSounds) {
         }
     }
 
+    /**
+     * Applies gift sound volume and cooldown settings.
+     */
     @Synchronized
     fun configure(volume: Int, cooldownSeconds: Int) {
         this.volume = volume.coerceIn(0, 100)
@@ -286,11 +349,17 @@ class GiftSoundPlayer(private val sounds: PulseSounds) {
         queue = GiftSoundQueue(capacity = MAX_QUEUE_ITEMS, cooldownMs = cooldownMs)
     }
 
+    /**
+     * Enqueues a gift sound and starts playback when idle.
+     */
     @Synchronized
     fun enqueue(soundId: GiftSoundId) {
         if (queue.enqueue(soundId)) drain()
     }
 
+    /**
+     * Clears all pending gift sounds and cancels scheduled callbacks.
+     */
     @Synchronized
     fun clear() {
         queue.clear()
@@ -299,6 +368,9 @@ class GiftSoundPlayer(private val sounds: PulseSounds) {
         playing = false
     }
 
+    /**
+     * Returns the number of pending gift sounds.
+     */
     @Synchronized
     fun pendingCount(): Int = queue.size()
 
@@ -311,6 +383,9 @@ class GiftSoundPlayer(private val sounds: PulseSounds) {
         handler.postDelayed(playbackFinished, GIFT_SOUND_DURATION_MS)
     }
 
+    /**
+     * Gift sound queue constants.
+     */
     companion object {
         const val MAX_QUEUE_ITEMS = 24
         private const val GIFT_SOUND_DURATION_MS = 280L

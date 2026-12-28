@@ -3,7 +3,11 @@ package sk.livepulse.studio
 import org.junit.Assert.*
 import org.junit.Test
 
+/**
+ * Unit tests for bounded JSON persistence and legacy data migration.
+ */
 class StudioDataCodecTest {
+    /** Decoding malformed JSON must return empty data and flag corruption. */
     @Test fun decodesCorruptedJsonSafelyAsEmptyData() {
         val result = StudioDataCodec.decodeResult("{not-json")
         assertTrue(result.corrupted)
@@ -13,6 +17,7 @@ class StudioDataCodecTest {
         assertFalse(result.data.liveEnabled)
     }
 
+    /** Legacy connector and simulator payloads are ignored while aliases still map. */
     @Test fun ignoresLegacyConnectorAndSimulatorDataAndMapsLegacyGiftSounds() {
         val legacy = """
             {
@@ -42,6 +47,7 @@ class StudioDataCodecTest {
         assertFalse(StudioDataCodec.encode(result.data).contains("connector", ignoreCase = true))
     }
 
+    /** Encoding clamps oversized lists and text to the configured limits. */
     @Test fun boundsOversizedListsTextAndInvalidItems() {
         val data = StudioData()
         for (i in 0 until StudioDataCodec.MAX_EVENTS + 100) {
@@ -62,6 +68,7 @@ class StudioDataCodecTest {
         assertTrue(decoded.history.all { it.length <= StudioDataCodec.MAX_TEXT })
     }
 
+    /** Malformed stored array items are skipped while valid neighbors survive. */
     @Test fun skipsMalformedArrayItemsAndReadsValidOnes() {
         val raw = """
             {

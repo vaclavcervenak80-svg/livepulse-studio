@@ -31,6 +31,13 @@ import java.util.Date
 import java.util.Locale
 import kotlin.random.Random
 
+private const val TEXT_CANCEL = "Zrušiť"
+private const val TEXT_CONNECT_UPPER = "PRIPOJIŤ NA LIVE"
+private const val TEXT_CONNECT = "Pripojiť na LIVE"
+
+/**
+ * Main Android activity hosting the LivePulse Studio UI, pages and dialogs.
+ */
 class MainActivity : Activity() {
     private enum class ActionSection(val title: String, val subtitle: String) {
         RULES("Pravidlá", "Automatizácie udalostí"),
@@ -76,6 +83,7 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Builds the Android activity and renders the dashboard. */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         session = StudioSession.get(this)
@@ -86,6 +94,7 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Registers the session listener and refreshes status when visible. */
     override fun onStart() {
         super.onStart()
         if (!listenerRegistered) {
@@ -96,6 +105,7 @@ class MainActivity : Activity() {
         updateConnectionButtons()
     }
 
+    /** Unregisters the session listener when hidden. */
     override fun onStop() {
         if (listenerRegistered) {
             session.unregisterListener(sessionListener)
@@ -104,6 +114,7 @@ class MainActivity : Activity() {
         super.onStop()
     }
 
+    /** Releases session resources and unregisters the listener. */
     override fun onDestroy() {
         if (listenerRegistered) {
             session.unregisterListener(sessionListener)
@@ -115,6 +126,7 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    /** Handles notification permission result and resumes any pending action. */
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
@@ -222,12 +234,12 @@ class MainActivity : Activity() {
         }
         connectCard.addView(liveUsernameInput)
         liveConnectButton = Button(this).apply {
-            text = "PRIPOJIŤ NA LIVE"
+            text = TEXT_CONNECT_UPPER
             minHeight = dp(64)
             textSize = 18f
             setTextColor(0xFFFFFFFF.toInt())
             setBackgroundColor(0xFFFF5C69.toInt())
-            contentDescription = "Pripojiť na LIVE"
+            contentDescription = TEXT_CONNECT
             setOnClickListener { startLiveConnection() }
         }
         connectCard.addView(liveConnectButton, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -343,8 +355,8 @@ class MainActivity : Activity() {
         if (!::liveConnectButton.isInitialized || !::liveDisconnectButton.isInitialized) return
         val active = isLiveActive()
         liveDisconnectButton.visibility = if (active) View.VISIBLE else View.GONE
-        liveConnectButton.text = if (active) "Znova pripojiť" else "PRIPOJIŤ NA LIVE"
-        liveConnectButton.contentDescription = if (active) "Znova pripojiť na LIVE" else "Pripojiť na LIVE"
+        liveConnectButton.text = if (active) "Znova pripojiť" else TEXT_CONNECT_UPPER
+        liveConnectButton.contentDescription = if (active) "Znova pripojiť na LIVE" else TEXT_CONNECT
     }
 
     private fun startLiveConnection() {
@@ -398,8 +410,8 @@ class MainActivity : Activity() {
             label("TikTok LIVE")
             label(liveStatusText())
             row {
-                actionButton(if (isLiveActive()) "Odpojiť" else "PRIPOJIŤ NA LIVE",
-                    if (isLiveActive()) "Odpojiť od LIVE" else "Pripojiť na LIVE") {
+                actionButton(if (isLiveActive()) "Odpojiť" else TEXT_CONNECT_UPPER,
+                    if (isLiveActive()) "Odpojiť od LIVE" else TEXT_CONNECT) {
                     if (isLiveActive()) stopLiveConnection() else startLiveConnection()
                 }
             }
@@ -477,6 +489,7 @@ class MainActivity : Activity() {
     }
 
     private fun eventsPage() {
+        val activity = this
         heading("Chat a udalosti")
         label("${data.events.size} uložených udalostí · najnovšie navrchu")
         val scrollFilters = HorizontalScrollView(this).apply {
@@ -519,7 +532,7 @@ class MainActivity : Activity() {
                         } else {
                             ""
                         }
-                        AlertDialog.Builder(this@MainActivity)
+                        AlertDialog.Builder(activity)
                             .setTitle("Detail udalosti")
                             .setMessage("${event.type.label}\nPoužívateľ: ${event.user}\n${event.text}\nČas: ${formatTime(event.time)}$giftDetail")
                             .setPositiveButton("Zavrieť", null)
@@ -542,7 +555,7 @@ class MainActivity : Activity() {
                 AlertDialog.Builder(this)
                     .setTitle("Vymazať udalosti?")
                     .setMessage("Táto akcia sa nedá vrátiť späť.")
-                    .setNegativeButton("Zrušiť", null)
+                    .setNegativeButton(TEXT_CANCEL, null)
                     .setPositiveButton("Vymazať") { _, _ ->
                         data.events.clear()
                         session.persist()
@@ -614,6 +627,15 @@ class MainActivity : Activity() {
 
     private fun ttsSection() {
         heading("Hlas a čítanie")
+        ttsFiltersCard()
+        ttsVoiceCard()
+        ttsQueueCard()
+        heading("História prečítaného")
+        if (data.history.isEmpty()) empty("Zatiaľ nič nebolo prečítané.")
+        data.history.take(30).forEach { card(it) }
+    }
+
+    private fun ttsFiltersCard() {
         card {
             label("Filtre čítania")
             settingToggle("Komentáre", data.settings.comments) { data.settings = data.settings.copy(comments = it) }
@@ -626,6 +648,9 @@ class MainActivity : Activity() {
                 session.updateSettingsAndPersist()
             }
         }
+    }
+
+    private fun ttsVoiceCard() {
         card {
             label("Nastavenie hlasu")
             label("Rýchlosť: ${"%.1f".format(Locale.ROOT, data.settings.speed)}×")
@@ -653,6 +678,9 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun ttsQueueCard() {
         card {
             label("Fronta hlasu")
             label(session.speech.queueDescription())
@@ -672,13 +700,25 @@ class MainActivity : Activity() {
                 }
             }
         }
-        heading("História prečítaného")
-        if (data.history.isEmpty()) empty("Zatiaľ nič nebolo prečítané.")
-        data.history.take(30).forEach { card(it) }
     }
 
     private fun soundsSection() {
         heading("Zvuky")
+        eventSoundsCard()
+        heading("Zvuky darčekov")
+        label("Schválené zvuky: ${GiftSoundId.approvedLabels.joinToString(", ")}.")
+        giftSoundsCard()
+        giftSoundItems()
+        actionButton("Obnoviť predvolený schválený zoznam", "Obnoviť predvolený zoznam schválených zvukov darčekov") {
+            data.giftSounds.clear()
+            data.giftSounds.addAll(GiftSoundCatalog.defaults.map { it.copy() })
+            session.persist()
+            render()
+            announce("Predvolený zoznam darčekov bol obnovený")
+        }
+    }
+
+    private fun eventSoundsCard() {
         card {
             label("Tóny udalostí generované v zariadení")
             settingToggle("Zvukové efekty zapnuté", data.soundsEnabled) {
@@ -701,8 +741,9 @@ class MainActivity : Activity() {
                 session.sounds.play(EventType.GIFT, data.soundVolume)
             }
         }
-        heading("Zvuky darčekov")
-        label("Schválené zvuky: ${GiftSoundId.approvedLabels.joinToString(", ")}.")
+    }
+
+    private fun giftSoundsCard() {
         card {
             settingToggle("Zvuky darčekov zapnuté", data.soundsEnabled) {
                 data.soundsEnabled = it
@@ -726,17 +767,18 @@ class MainActivity : Activity() {
             }
             label("Limit súčasného prehrávania: 1; fronta je ohraničená na ${GiftSoundPlayer.MAX_QUEUE_ITEMS} položiek.")
         }
+    }
+
+    private fun giftSoundItems() {
+        val activity = this
         data.giftSounds.forEachIndexed { index, gift ->
             card(gift.giftName, if (gift.enabled) "Povolené · ${gift.soundId.label}" else "Zakázané") {
                 settingToggle("Povoliť darček ${gift.giftName}", gift.enabled) { enabled ->
-                    val current = data.giftSounds.getOrNull(index) ?: return@settingToggle
-                    data.giftSounds[index] = current.copy(enabled = enabled)
-                    session.persist()
-                    render()
+                    updateGiftEnabled(index, enabled)
                 }
-                val spinner = Spinner(this@MainActivity).apply {
+                val spinner = Spinner(activity).apply {
                     adapter = ArrayAdapter(
-                        this@MainActivity,
+                        activity,
                         android.R.layout.simple_spinner_dropdown_item,
                         GiftSoundId.entries.map { it.label }
                     )
@@ -760,24 +802,25 @@ class MainActivity : Activity() {
                 }
             }
         }
-        actionButton("Obnoviť predvolený schválený zoznam", "Obnoviť predvolený zoznam schválených zvukov darčekov") {
-            data.giftSounds.clear()
-            data.giftSounds.addAll(GiftSoundCatalog.defaults.map { it.copy() })
-            session.persist()
-            render()
-            announce("Predvolený zoznam darčekov bol obnovený")
-        }
+    }
+
+    private fun updateGiftEnabled(index: Int, enabled: Boolean) {
+        val current = data.giftSounds.getOrNull(index) ?: return
+        data.giftSounds[index] = current.copy(enabled = enabled)
+        session.persist()
+        render()
     }
 
     private fun scoresSection() {
+        val activity = this
         heading("Body komunity")
         card {
             label("Spolu: ${data.scores.values.sum()} bodov")
             label("Komentár +2 · sledovanie +10 · zdieľanie +5 · darček podľa hodnoty · lajky +0")
             actionButton("Resetovať rebríček", "Resetovať body komunity po potvrdení") {
-                AlertDialog.Builder(this@MainActivity).setTitle("Resetovať body?")
+                AlertDialog.Builder(activity).setTitle("Resetovať body?")
                     .setMessage("Uložené udalosti zostanú zachované.")
-                    .setNegativeButton("Zrušiť", null)
+                    .setNegativeButton(TEXT_CANCEL, null)
                     .setPositiveButton("Resetovať") { _, _ ->
                         data.scores.clear()
                         session.persist()
@@ -820,6 +863,13 @@ class MainActivity : Activity() {
 
     private fun settingsPage() {
         heading("Nastavenia")
+        backgroundSettingsCard()
+        languageSettingsCard()
+        resetSettingsCard()
+        aboutCard()
+    }
+
+    private fun backgroundSettingsCard() {
         card {
             label("Čítanie na pozadí")
             label("LivePulse číta komentáre na pozadí a zobrazuje trvalé oznámenie „LivePulse číta komentáre“ s tlačidlom Zastaviť.")
@@ -838,12 +888,16 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun languageSettingsCard() {
+        val activity = this
         card {
             label("Jazyk a režim čítania")
             label("Rozhranie je dostupné v slovenčine.")
             val modes = listOf(StudioDataCodec.READ_MODE_NATURAL, StudioDataCodec.READ_MODE_BRIEF, StudioDataCodec.READ_MODE_SLOW)
-            val spinner = Spinner(this@MainActivity)
-            spinner.adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, modes)
+            val spinner = Spinner(activity)
+            spinner.adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, modes)
             spinner.setSelection(modes.indexOf(data.readMode).coerceAtLeast(0))
             spinner.contentDescription = "Režim čítania"
             spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -873,13 +927,17 @@ class MainActivity : Activity() {
                 session.persist()
             }
         }
+    }
+
+    private fun resetSettingsCard() {
+        val activity = this
         card {
             label("Obnoviť aplikáciu")
             label("Zastaví LIVE a hlas. Vymaže udalosti, nastavenia, pravidlá, body, ciele, históriu a všetky uložené údaje v tomto zariadení.")
             actionButton("Resetovať všetky dáta", "Resetovať všetky dáta a zastaviť LIVE") {
-                AlertDialog.Builder(this@MainActivity).setTitle("Resetovať všetky dáta?")
+                AlertDialog.Builder(activity).setTitle("Resetovať všetky dáta?")
                     .setMessage("Zastaví LIVE aj čítanie na pozadí a vymaže všetky uložené údaje. Táto akcia sa nedá vrátiť späť.")
-                    .setNegativeButton("Zrušiť", null)
+                    .setNegativeButton(TEXT_CANCEL, null)
                     .setPositiveButton("Resetovať") { _, _ ->
                         session.resetAll()
                         liveUsernameInput.setText("")
@@ -888,9 +946,12 @@ class MainActivity : Activity() {
                     }.show()
             }
         }
+    }
+
+    private fun aboutCard() {
         card {
             label("O aplikácii")
-            label("LivePulse Studio · verzia 1.1.3 (5)")
+            label("LivePulse Studio · verzia 1.1.4 (6)")
             label(getString(R.string.app_signature))
             label("Natívna slovenská Android aplikácia pre čítanie TikTok LIVE komentárov, veľkých darčekov, pravidlá, body a ciele.")
         }
@@ -901,19 +962,20 @@ class MainActivity : Activity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     private fun editRule(existing: StudioRule?) {
+        val activity = this
         val name = EditText(this).apply {
             hint = "Názov pravidla"
             contentDescription = "Názov pravidla"
             setText(existing?.name ?: "")
         }
         val type = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, EventType.entries.map { it.label })
+            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, EventType.entries.map { it.label })
             setSelection((existing?.type?.ordinal ?: 0).coerceIn(0, EventType.entries.lastIndex))
             contentDescription = "Typ udalosti pravidla"
         }
         val condition = Spinner(this).apply {
             adapter = ArrayAdapter(
-                this@MainActivity,
+                activity,
                 android.R.layout.simple_spinner_dropdown_item,
                 listOf("Každá udalosť", "Kľúčové slovo", "Minimálna hodnota")
             )
@@ -927,7 +989,7 @@ class MainActivity : Activity() {
         }
         val action = Spinner(this).apply {
             adapter = ArrayAdapter(
-                this@MainActivity,
+                activity,
                 android.R.layout.simple_spinner_dropdown_item,
                 listOf("Hlas", "Zvuk", "Body", "Oznámenie")
             )
@@ -944,56 +1006,68 @@ class MainActivity : Activity() {
             addView(action)
         }
         AlertDialog.Builder(this).setTitle(if (existing == null) "Nové pravidlo" else "Upraviť pravidlo")
-            .setView(fields).setNegativeButton("Zrušiť", null)
+            .setView(fields).setNegativeButton(TEXT_CANCEL, null)
             .setPositiveButton("Uložiť", null).create().also { dialog ->
                 dialog.setOnShowListener {
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        val ruleName = name.text.toString().trim()
-                        if (ruleName.isBlank()) {
-                            name.error = "Zadaj názov"
-                            name.announceForAccessibility("Zadaj názov pravidla")
-                            return@setOnClickListener
-                        }
-                        val selectedCondition = RuleCondition.entries.getOrNull(condition.selectedItemPosition)
-                            ?: RuleCondition.ANY
-                        val conditionValue = value.text.toString().trim()
-                        if (selectedCondition != RuleCondition.ANY && conditionValue.isBlank()) {
-                            value.error = "Zadaj podmienku"
-                            return@setOnClickListener
-                        }
-                        if (selectedCondition == RuleCondition.MINIMUM && conditionValue.toIntOrNull() == null) {
-                            value.error = "Zadaj číselný prah"
-                            return@setOnClickListener
-                        }
-                        val selectedType = EventType.entries.getOrNull(type.selectedItemPosition) ?: EventType.COMMENT
-                        val selectedAction = RuleAction.entries.getOrNull(action.selectedItemPosition) ?: RuleAction.TTS
-                        val rule = StudioRule(
-                            existing?.id ?: nextId(),
-                            ruleName.take(StudioDataCodec.MAX_NAME),
-                            selectedType,
-                            selectedCondition,
-                            conditionValue.take(StudioDataCodec.MAX_TEXT),
-                            selectedAction,
-                            existing?.enabled ?: true
-                        )
-                        if (existing == null) data.rules.add(rule) else replaceRule(rule)
-                        session.persist()
-                        dialog.dismiss()
-                        render()
+                        submitRule(dialog, existing, name, type, condition, value, action)
                     }
                 }
                 dialog.show()
             }
     }
 
+    private fun submitRule(
+        dialog: AlertDialog,
+        existing: StudioRule?,
+        name: EditText,
+        type: Spinner,
+        condition: Spinner,
+        value: EditText,
+        action: Spinner
+    ) {
+        val ruleName = name.text.toString().trim()
+        if (ruleName.isBlank()) {
+            name.error = "Zadaj názov"
+            name.announceForAccessibility("Zadaj názov pravidla")
+            return
+        }
+        val selectedCondition = RuleCondition.entries.getOrNull(condition.selectedItemPosition) ?: RuleCondition.ANY
+        val conditionValue = value.text.toString().trim()
+        if (selectedCondition != RuleCondition.ANY && conditionValue.isBlank()) {
+            value.error = "Zadaj podmienku"
+            return
+        }
+        if (selectedCondition == RuleCondition.MINIMUM && conditionValue.toIntOrNull() == null) {
+            value.error = "Zadaj číselný prah"
+            return
+        }
+        val selectedType = EventType.entries.getOrNull(type.selectedItemPosition) ?: EventType.COMMENT
+        val selectedAction = RuleAction.entries.getOrNull(action.selectedItemPosition) ?: RuleAction.TTS
+        val rule = StudioRule(
+            existing?.id ?: nextId(),
+            ruleName.take(StudioDataCodec.MAX_NAME),
+            selectedType,
+            selectedCondition,
+            conditionValue.take(StudioDataCodec.MAX_TEXT),
+            selectedAction,
+            existing?.enabled ?: true
+        )
+        if (existing == null) data.rules.add(rule) else replaceRule(rule)
+        session.persist()
+        dialog.dismiss()
+        render()
+    }
+
     private fun editGoal(existing: StudioGoal?) {
+        val activity = this
         val name = EditText(this).apply {
             hint = "Názov cieľa"
             contentDescription = "Názov cieľa"
             setText(existing?.name ?: "")
         }
         val kind = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, GoalType.entries.map { it.label })
+            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, GoalType.entries.map { it.label })
             setSelection((existing?.type?.ordinal ?: 0).coerceIn(0, GoalType.entries.lastIndex))
             contentDescription = "Typ cieľa"
         }
@@ -1011,43 +1085,53 @@ class MainActivity : Activity() {
             addView(target)
         }
         AlertDialog.Builder(this).setTitle(if (existing == null) "Vytvoriť cieľ" else "Upraviť cieľ")
-            .setView(fields).setNegativeButton("Zrušiť", null).setPositiveButton("Uložiť", null)
+            .setView(fields).setNegativeButton(TEXT_CANCEL, null).setPositiveButton("Uložiť", null)
             .create().also { dialog ->
                 dialog.setOnShowListener {
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        val goalName = name.text.toString().trim()
-                        val targetValue = target.text.toString().toIntOrNull()
-                        if (goalName.isBlank()) {
-                            name.error = "Zadaj názov"
-                            return@setOnClickListener
-                        }
-                        if (targetValue == null || targetValue < 1) {
-                            target.error = "Zadaj kladnú hodnotu"
-                            return@setOnClickListener
-                        }
-                        val safeTarget = targetValue.coerceAtMost(1_000_000)
-                        val progress = (existing?.progress ?: 0).coerceIn(0, safeTarget)
-                        val goal = StudioGoal(
-                            existing?.id ?: nextId(),
-                            goalName.take(StudioDataCodec.MAX_NAME),
-                            GoalType.entries.getOrNull(kind.selectedItemPosition) ?: GoalType.FOLLOW,
-                            safeTarget,
-                            progress,
-                            progress >= safeTarget
-                        )
-                        if (existing == null) {
-                            data.goals.add(goal)
-                        } else {
-                            val index = data.goals.indexOfFirst { it.id == existing.id }
-                            if (index >= 0) data.goals[index] = goal
-                        }
-                        session.persist()
-                        dialog.dismiss()
-                        render()
+                        submitGoal(dialog, existing, name, kind, target)
                     }
                 }
                 dialog.show()
             }
+    }
+
+    private fun submitGoal(
+        dialog: AlertDialog,
+        existing: StudioGoal?,
+        name: EditText,
+        kind: Spinner,
+        target: EditText
+    ) {
+        val goalName = name.text.toString().trim()
+        val targetValue = target.text.toString().toIntOrNull()
+        if (goalName.isBlank()) {
+            name.error = "Zadaj názov"
+            return
+        }
+        if (targetValue == null || targetValue < 1) {
+            target.error = "Zadaj kladnú hodnotu"
+            return
+        }
+        val safeTarget = targetValue.coerceAtMost(1_000_000)
+        val progress = (existing?.progress ?: 0).coerceIn(0, safeTarget)
+        val goal = StudioGoal(
+            existing?.id ?: nextId(),
+            goalName.take(StudioDataCodec.MAX_NAME),
+            GoalType.entries.getOrNull(kind.selectedItemPosition) ?: GoalType.FOLLOW,
+            safeTarget,
+            progress,
+            progress >= safeTarget
+        )
+        if (existing == null) {
+            data.goals.add(goal)
+        } else {
+            val index = data.goals.indexOfFirst { it.id == existing.id }
+            if (index >= 0) data.goals[index] = goal
+        }
+        session.persist()
+        dialog.dismiss()
+        render()
     }
 
     private fun replaceRule(rule: StudioRule) {
@@ -1211,6 +1295,9 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Activity request code constants.
+     */
     companion object {
         private const val REQUEST_NOTIFICATIONS = 3001
     }

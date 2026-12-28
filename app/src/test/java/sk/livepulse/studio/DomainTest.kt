@@ -3,9 +3,13 @@ package sk.livepulse.studio
 import org.junit.Assert.*
 import org.junit.Test
 
+/**
+ * Unit tests for speech filtering, parsing, scoring and policies.
+ */
 class DomainTest {
     private val settings = TtsSettings(giftThreshold = 100)
 
+    /** Verifies the stripsEmojiAndParentheticalText scenario. */
     @Test fun stripsEmojiAndParentheticalText() {
         val event = PulseEvent(1, EventType.COMMENT, "Miro", "Ahoj 😀 (tajná poznámka) svet")
         val spoken = TtsPolicy.prepare(event, settings)!!
@@ -14,6 +18,7 @@ class DomainTest {
         assertFalse(spoken.contains("tajná"))
     }
 
+    /** Verifies the filtersRepeatedAndSpamText scenario. */
     @Test fun filtersRepeatedAndSpamText() {
         val repeated = PulseEvent(2, EventType.COMMENT, "Miro", "Ahoj všetci")
         assertNull(TtsPolicy.prepare(repeated, settings, "Miro: Ahoj všetci"))
@@ -21,15 +26,18 @@ class DomainTest {
         assertEquals("Oznámenie", TtsPolicy.cleanForSpeech("🎉 Oznámenie (nečítať)"))
     }
 
+    /** Verifies the neverReadsLikesAndFiltersSmallGifts scenario. */
     @Test fun neverReadsLikesAndFiltersSmallGifts() {
         assertNull(TtsPolicy.prepare(PulseEvent(3, EventType.LIKE, "Miro"), settings))
         assertNull(TtsPolicy.prepare(PulseEvent(4, EventType.GIFT, "Miro", amount = 99), settings))
     }
 
+    /** Verifies the readsBigGiftsAtInclusiveThreshold scenario. */
     @Test fun readsBigGiftsAtInclusiveThreshold() {
         assertNotNull(TtsPolicy.prepare(PulseEvent(5, EventType.GIFT, "Miro", amount = 100), settings))
     }
 
+    /** Verifies the scoresEventsAndAdvancesGoals scenario. */
     @Test fun scoresEventsAndAdvancesGoals() {
         assertEquals(10, Scoring.points(PulseEvent(6, EventType.FOLLOW, "Miro")))
         assertEquals(2, Scoring.points(PulseEvent(9, EventType.COMMENT, "Miro")))
@@ -43,6 +51,7 @@ class DomainTest {
         assertEquals(complete, GoalProgress.apply(complete, PulseEvent(8, EventType.FOLLOW, "Eva")))
     }
 
+    /** Verifies the giftGoalCountsGiftsAndClampsAtTarget scenario. */
     @Test fun giftGoalCountsGiftsAndClampsAtTarget() {
         val goal = StudioGoal(2, "Darčeky", GoalType.GIFTS, 2)
         val first = GoalProgress.apply(goal, PulseEvent(13, EventType.GIFT, "Miro", amount = 500))
@@ -52,6 +61,7 @@ class DomainTest {
         assertTrue(complete.completed)
     }
 
+    /** Verifies the rulesMatchEventTypeAndConditions scenario. */
     @Test fun rulesMatchEventTypeAndConditions() {
         val keywordRule = StudioRule(3, "Pozdrav", EventType.COMMENT, RuleCondition.KEYWORD,
             "ahoj", RuleAction.NOTICE)
@@ -63,6 +73,7 @@ class DomainTest {
         assertTrue(giftRule.matches(PulseEvent(18, EventType.GIFT, "Miro", amount = 100)))
     }
 
+    /** Verifies the parsesRealChatFixtureWithUniqueIdentity scenario. */
     @Test fun parsesRealChatFixtureWithUniqueIdentity() {
         val event = LiveEventParser.parse(
             """{"type":"chat","messageId":"chat-42","uniqueId":"jana_sk","nickname":"Jana","avatarUrl":"https://example/avatar.jpg","text":"Ahoj všetci","time":1234}"""
@@ -77,6 +88,7 @@ class DomainTest {
         assertEquals("https://example/avatar.jpg", event.avatarUrl)
     }
 
+    /** Verifies the parserAcceptsNestedUserAndRejectsMissingIdentity scenario. */
     @Test fun parserAcceptsNestedUserAndRejectsMissingIdentity() {
         val event = LiveEventParser.parse(
             """{"event":"comment","msgId":"m-1","user":{"uniqueId":"@marek","nickname":"Marek"},"comment":"Super"}"""
@@ -86,6 +98,7 @@ class DomainTest {
         assertNull(LiveEventParser.parse("""{"type":"chat","text":"bez používateľa"}"""))
     }
 
+    /** Verifies the deduplicatesMessageIdsAndKeepsBoundedQueue scenario. */
     @Test fun deduplicatesMessageIdsAndKeepsBoundedQueue() {
         val deduper = MessageDeduplicator(3)
         assertTrue(deduper.accept("a"))
@@ -96,6 +109,7 @@ class DomainTest {
         assertTrue(deduper.accept("a"))
     }
 
+    /** Verifies the reconnectBackoffIsExponentialAndJittered scenario. */
     @Test fun reconnectBackoffIsExponentialAndJittered() {
         val first = ReconnectPolicy.delayMs(0, 100)
         val fifth = ReconnectPolicy.delayMs(5, 100)
@@ -104,6 +118,7 @@ class DomainTest {
         assertTrue(fifth <= 32_600)
     }
 
+    /** Verifies the mapsConnectionErrorsToSlovakStates scenario. */
     @Test fun mapsConnectionErrorsToSlovakStates() {
         assertEquals(LiveErrorCode.NOT_LIVE, LiveEventParser.parseError("""{"error":"not_live"}"""))
         assertEquals(LiveErrorCode.RATE_LIMIT, LiveEventParser.parseError("""{"code":"429_rate_limit"}"""))
@@ -114,6 +129,7 @@ class DomainTest {
         assertEquals(LiveStatusFormatter.RECONNECTING, LiveErrorCode.UNKNOWN.label)
     }
 
+    /** Verifies the approvedGiftSoundsAreUniqueAndDefaultListIsStable scenario. */
     @Test fun approvedGiftSoundsAreUniqueAndDefaultListIsStable() {
         assertTrue(GiftSoundPolicy.uniqueSoundAssignment(GiftSoundCatalog.defaults))
         val rose = GiftSoundCatalog.defaults.first { it.giftId == "rose" }
@@ -128,6 +144,7 @@ class DomainTest {
         assertEquals(GiftSoundId.RUZICKA, GiftSoundId.fromStored("ROSE"))
     }
 
+    /** Verifies the parsesLiveGiftIdentityNameCountAndCombo scenario. */
     @Test fun parsesLiveGiftIdentityNameCountAndCombo() {
         val event = LiveEventParser.parse(
             """{"type":"gift","messageId":"gift-9","uniqueId":"peter_sk","nickname":"Peter","giftId":"lion","giftName":"Lion","diamondCount":2999,"comboCount":3}"""
@@ -140,6 +157,7 @@ class DomainTest {
         assertEquals(2999, event.amount)
     }
 
+    /** Verifies the giftPolicyHonorsEnableDisableAndFallback scenario. */
     @Test fun giftPolicyHonorsEnableDisableAndFallback() {
         val settings = mutableListOf(
             GiftSoundSetting("rose", "Rose", true, GiftSoundId.RUZICKA),
@@ -152,6 +170,7 @@ class DomainTest {
         assertEquals(GiftSoundId.MINCA, fallback)
     }
 
+    /** Verifies the giftMessageDeduplicatorHandlesMessageIdAndCombo scenario. */
     @Test fun giftMessageDeduplicatorHandlesMessageIdAndCombo() {
         val deduper = GiftMessageDeduplicator()
         val first = PulseEvent(1, EventType.GIFT, "@jana", amount = 100,
@@ -162,6 +181,7 @@ class DomainTest {
         assertFalse(deduper.accept(repeat.copy()))
     }
 
+    /** Verifies the giftQueueCooldownAndCapacityRemainStable scenario. */
     @Test fun giftQueueCooldownAndCapacityRemainStable() {
         var time = 1000L
         val queue = GiftSoundQueue(capacity = 3, cooldownMs = 500, now = { time })
@@ -176,6 +196,7 @@ class DomainTest {
         assertEquals(3, queue.size())
     }
 
+    /** Verifies the giftGoalIncrementsByComboCountWithFallback scenario. */
     @Test fun giftGoalIncrementsByComboCountWithFallback() {
         val goal = StudioGoal(5, "Darčeky", GoalType.GIFTS, 10)
         val first = GoalProgress.apply(goal, PulseEvent(20, EventType.GIFT, "Miro", amount = 500, comboCount = 0))
@@ -184,6 +205,7 @@ class DomainTest {
         assertEquals(5, second.progress)
     }
 
+    /** Verifies the speechQueueIsBoundedDropsOldestCommentsAndPrioritizesGifts scenario. */
     @Test fun speechQueueIsBoundedDropsOldestCommentsAndPrioritizesGifts() {
         val queue = SpeechQueue(capacity = 3)
         assertTrue(queue.offer("komentár 1"))
@@ -204,6 +226,7 @@ class DomainTest {
         assertEquals("c5", queue.poll()?.text)
     }
 
+    /** Verifies the watchdogPolicyReconnectsStaleHeartbeatAndRespectsHealthySession scenario. */
     @Test fun watchdogPolicyReconnectsStaleHeartbeatAndRespectsHealthySession() {
         assertEquals(WatchdogAction.RECONNECT, LiveSessionPolicy.watchdogAction(100_000, 10_000, 100_000))
         assertEquals(WatchdogAction.HEARTBEAT, LiveSessionPolicy.watchdogAction(100_000, 99_000, 80_000))
@@ -217,6 +240,7 @@ class DomainTest {
         assertTrue(LiveSessionPolicy.shouldFlipCompress(1))
     }
 
+    /** Verifies the parserCopiesRewritesMalformedAndMissingCountSafely scenario. */
     @Test fun parserCopiesRewritesMalformedAndMissingCountSafely() {
         val missingCount = PulseEvent(22, EventType.GIFT, "@peter", amount = 100, giftId = "rose", giftName = "Rose", comboCount = 0)
         assertNotNull(TtsPolicy.prepare(missingCount, settings))
