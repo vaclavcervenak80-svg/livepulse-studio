@@ -1,73 +1,64 @@
 # LivePulse Studio
 
-Natívna slovenská Android aplikácia pre TikTok LIVE: skutočný chat, udalosti,
-pravidlá, body, ciele, TTS, zvuky a overlayové nastavenia.
+Natívna slovenská Android aplikácia pre TikTok LIVE: skutočné komentáre,
+udalosti, pravidlá, body, ciele, slovenské TTS, schválené zvuky darčekov
+a čítanie na pozadí.
 
 ## TikTok LIVE pripojenie
 
-LivePulse Studio **neobsahuje**, nevytvára ani neukladá TikTok tajomstvá. Nemá
-natvrdo vložený podpisovací kľúč a neobchádza CAPTCHA ani TikTok prístupové
-ochrany.
+LivePulse Studio **neobsahuje**, nevytvára ani neukladá TikTok tajomstvá, API
+kľúče ani prihlasovacie údaje. Aplikácia sa pripája priamo cez verejné TikTok
+LIVE rozhranie iba podľa zadaného TikTok používateľského mena:
 
-V reálnom režime je potrebný vlastný autorizovaný konektorový endpoint:
+1. Na hornom paneli zadajte TikTok `@username` alebo odkaz na profil/LIVE.
+2. Stlačte **Pripojiť na LIVE**.
+3. Aplikácia overí, či je používateľ práve na LIVE, a začne čítať skutočné
+   komentáre, sledovania, zdieľania, darčeky a ukončenie prenosu.
+4. Po minimalizovaní, zatvorení z nedávnych aplikácií alebo pri vypnutej
+   obrazovke pokračuje čítanie cez poprednú službu s trvalým oznámením
+   „LivePulse číta komentáre“ a tlačidlom **Zastaviť**.
 
-1. Spustite server alebo službu, ktorá má právo pristupovať k TikTok LIVE a
-   podpisovanie spracúva na serveri.
-2. V aplikácii otvorte **Nastavenia → TikTok LIVE konektor**.
-3. Zadajte WebSocket URL v tvare `wss://vas-server.example/live`.
-4. Voliteľný API kľúč sa šifrovane uloží cez Android Keystore. Kľúč sa neukladá
-   do Git repozitára ani do manifestu APK.
-5. Zadajte TikTok `@username` na hornom paneli a stlačte **Pripojiť**.
-
-Konektor sa má pripojiť k WebSocketu `{endpoint}/ws?username=<bez-@>` alebo môže
-poskytnúť priamo URL končiacu na `/ws`/`/stream`. Aplikácia podporuje JSON
-pravidlo s tromi typmi správ:
-
-- `{"type":"chat","messageId":"...","uniqueId":"...","nickname":"...","avatarUrl":"...","text":"..."}`
-- `{"type":"follow","messageId":"...","uniqueId":"...","nickname":"..."}`
-- `{"type":"gift","messageId":"...","uniqueId":"...","nickname":"...","giftCount":1,"diamondCount":100}`
-
-Ak endpoint pošle `{"error":"not_live"}`, `private`, `rate_limit`,
-`signature` alebo `network`, aplikácia zobrazí zrozumiteľnú slovenskú chybu.
-
-**CI a živé overenie:** GitHub Actions nemá používateľský TikTok účet ani
-reálny LIVE prenos, preto nemôže potvrdiť skutočné pripojenie. To, že zostavený
-APK má stub/konfiguračný endpoint, nie je potvrdenie platnej TikTok integrácie.
-Konektor je nutné otestovať na fyzickom Android zariadení s LIVE streamom.
+Pripojenie nevyžaduje žiadny konektor, prihlásenie ani serverovú službu.
+Aplikácia zobrazuje iba zrozumiteľné slovenské stavy a nikdy neukladá citlivé
+údaje do logov.
 
 ## Funkcie
 
-- Aktualizovaná tmavá teal-čierna mobilná obrazovka s koralovo-červeným accentom.
-- Horná karta pripojenia, stavová pilulka a spodná navigácia.
-- Živý chat feed so skutočnými `uniqueId`, zobrazovaným menom, textom a avatarom,
-  ak ich poskytne autorizovaný konektor.
-- Interný simulátor je vždy jasne označený ako testovacie dáta a neprodukuje
-  falošné LIVE udalosti.
-- Deduplikácia správ, ohraničená fronta, heartbeat/ping, reconnect s exponenciálnym
-  backoffom a jitterom, obnova po zmene sieti a po reštarte.
-- Pravidlá a akcie, TTS, zvuky, body, ciele a lokálna perzistencia.
+- Tmavé teal-čierne rozhranie s koralovo-červeným akcentom, logom
+  `logo_vasek.png` v hlavičke a podpisom **Vaškova aplikácia**.
+- Rozhranie navrhnuté pre TalkBack: veľké dotykové ciele, slovenské popisy,
+  oznamovanie zmien stavu a polohy v zoznamoch.
+- Skutočný LIVE chat s `uniqueId`, zobrazovaným menom, textom a avatarom.
+- Filtrovanie komentárov pre TTS: odstránenie emoji, symbolov, zátvoriek
+  (okrúhlych, hranatých aj zložených), opakovaného spamu a lajkov. Všetky
+  ostatné komentáre sa čítajú.
+- Ohraničená prioritná fronta TTS (30 položiek): staré komentáre sa zahadzujú,
+  veľké darčeky majú prednosť.
+- Deduplikácia správ, heartbeat, watchdog, exponenciálny reconnect s jitterom,
+  obnova po zmene siete a bezpečné zrušenie starého spojenia pred novým.
+- Pravidlá a akcie, slovenské TTS, tóny udalostí, body, ciele, história
+  prečítaného a lokálna perzistencia odolná voči poškodeným dátam.
+- Reset bezpečne zastaví LIVE a vymaže všetky uložené údaje vrátane starých
+  databázových súborov.
 
 ## Zvuky darčekov
 
-- Prednastavený schválený zoznam obsahuje bežné darčeky ako Rose, GG,
-  Finger Heart, Doughnut, Perfume, Funny Cat, Galaxy, Lion, Drama Queen,
-  I'm Very Rich, Fireworks a Diamond.
-- Každému povolenému darčeku je priradený stabilný originálny tón generovaný
-  programovo pomocou Android `ToneGenerator`; TikFinity ani cudzie zvukové assety
-  sa nepoužívajú.
-- V **Nastaveniach → Zvuky** sa dá každý darček povoliť alebo zakázať,
-  zmeniť mu priradený tón, prehrať náhľad, nastaviť hlasitosť a cooldown.
-- Neznámy alebo zakázaný darček zostane bez zvuku. Voliteľný jemný fallback tón
-  sa dá zapnúť zvlášť.
-- Skutočné gift udalosti zobrazia darček, skutočné `@username`, zobrazované meno,
-  počet/combo a hodnotu. Opakované a combo udalosti sa deduplikujú.
-- Fronta darčekových zvukov je ohraničená na 24 položiek a prehrávanie sa
-  serializuje na jeden súčasný tón, aby vznikla stabilná pamäťová a zvuková záťaž.
+- Schválené zvuky: **Minca, Peniaze, Follow, Ruzicka, Rieka, Pistola, Labut,
+  Vlak, Galaxia, Lev2**. Staré názvy zvukov sa pri migrácii bezpečne prevedú na
+  tieto schválené zvuky.
+- Každý predvolený darček má priradený jeden schválený zvuk; v
+  **Akcie → Zvuky** sa dá darček povoliť/zakázať, zmeniť mu zvuk, prehrať
+  náhľad, nastaviť hlasitosť a cooldown.
+- Hlasovo sa čítajú iba veľké darčeky podľa nastaveného prahu. Malé darčeky sa
+  nečítajú, ale ich zvuk sa prehrá podľa mapovania.
+- Fronta zvukov je ohraničená na 24 položiek a prehráva sa vždy iba jeden tón.
+- Neznámy alebo zakázaný darček zostane bez zvuku, pokiaľ nie je zapnutý
+  voliteľný jemný fallback.
 
 ## Verzia a artefakt
 
 - `applicationId`: `sk.livepulse.studio`
-- Verzia: `1.1.0` (`versionCode 2`)
+- Verzia: `1.1.6` (`versionCode 8`)
 - Artefakt: `livepulse-studio-debug-apk`
 - Min SDK: 26, target SDK: 35
 
@@ -81,19 +72,19 @@ Výstup: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Podpisovanie a aktualizácia
 
-GitHub Actions zostavuje **debug APK**. Debug certifikát CI sa môže pri každom
-behu meniť, takže debug APK z CI nemusí nainštalovať update cez existujúcu
-aplikáciu. Nepoužívaj CI debug podpis ako produkčné aktualizácie.
+Signing je oddelený pre debug a release. Bez úplnej sady tajomstiev sa lokálne
+zostaví iba debug verzia; release build bez tajomstiev zlyhá. Do repozitára sa
+nikdy necommituje keystore ani heslá.
 
-Pre in-place aktualizáciu pripravte jeden privátny release keystore a v GitHub
-repository nastavte Secrets:
+Pre stabilnú in-place aktualizáciu (bez merge a bez zmeny podpisu) nastavte v
+GitHub repository Secrets a lokálnom prostredí:
 
-- `ANDROID_KEYSTORE_BASE64`
-- `ANDROID_KEYSTORE_PASSWORD`
-- `ANDROID_KEY_ALIAS`
-- `ANDROID_KEY_PASSWORD`
+- `LIVE_PULSE_KEYSTORE_BASE64` (v CI sa dekóduje mimo repozitára)
+- `LIVE_PULSE_KEYSTORE_PASSWORD`
+- `LIVE_PULSE_KEY_ALIAS`
+- `LIVE_PULSE_KEY_PASSWORD`
 
-Workflow alebo lokálny release task musí dočasne dekódovať keystore mimo
-repozitára a zabezpečiť `signingConfig` z týchto premenných. Keystore, heslá a
-API kľúče sa nesmú commitnúť. Release APK potom musí byť podpisané stále tým
-istým certifikátom a musí zachovať applicationId `sk.livepulse.studio`.
+Lokálne sa používa `LIVE_PULSE_KEYSTORE_PATH` namiesto base64. Debug aj release
+používajú pri úplnej sade rovnaký pôvodný podpisový certifikát. Zachovajte
+`applicationId sk.livepulse.studio`; APK podpísané iným certifikátom nemožno
+aktualizovať na existujúcu inštaláciu.

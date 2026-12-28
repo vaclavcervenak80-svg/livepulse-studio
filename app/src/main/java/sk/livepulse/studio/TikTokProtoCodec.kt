@@ -11,7 +11,7 @@ import java.util.zip.GZIPInputStream
  * Minimal hand-written protobuf codec and TikTok Webcast frame decoder.
  *
  * Adapted from PirateTok/live-java (0BSD license, Copyright (C) 2026 Zmole Cristian):
- * zero external protobuf/codegen dependency, zero signing server, zero API key.
+ * zero external protobuf/codegen dependency and direct username-only LIVE reading.
  */
 object TikTokProtoCodec {
     const val MAX_WSS_FRAME_BYTES = 16 * 1024 * 1024
@@ -29,26 +29,34 @@ object TikTokProtoCodec {
     private const val SOCIAL_ACTION_SHARE_MAX = 5L
     private const val CONTROL_ACTION_LIVE_ENDED = 3L
 
+    /** Single decoded item from a Webcast response message list. */
     sealed interface DecodedMessage {
+        /** Decoded LIVE event carrying a normalized pulse event. */
         data class Event(val event: PulseEvent) : DecodedMessage
+
+        /** Marker indicating the host ended the LIVE stream. */
         data object LiveEnded : DecodedMessage
     }
 
+    /** Decoded outer WebSocket PushFrame envelope. */
     data class PushFrame(
         val logId: Long,
         val payloadType: String,
         val payload: ByteArray
     )
 
+    /** Complete decoded server frame including optional ACK and events. */
     data class DecodedServerFrame(
         val ackFrame: ByteArray?,
         val messages: List<DecodedMessage>,
         val rawMessageCount: Int
     )
 
+    /** Minimal protobuf encoder for varint, string and byte fields. */
     class Writer {
         private val buf = ByteArrayOutputStream()
 
+        /** Writes a base-128 varint value to the buffer. */
         fun writeVarint(value: Long) {
             var v = value
             while ((v and 0x7FL.inv()) != 0L) {
@@ -58,28 +66,35 @@ object TikTokProtoCodec {
             buf.write(v.toInt())
         }
 
+        /** Writes an unsigned 64-bit varint field. */
         fun writeUint64(field: Int, v: Long) {
             writeVarint(field.toLong() shl 3)
             writeVarint(v)
         }
 
+        /** Writes a signed 64-bit field using varint encoding. */
         fun writeInt64(field: Int, v: Long) = writeUint64(field, v)
 
+        /** Writes a UTF-8 length-delimited string field. */
         fun writeString(field: Int, v: String) {
             writeBytes(field, v.toByteArray(Charsets.UTF_8))
         }
 
+        /** Writes a length-delimited raw byte field. */
         fun writeBytes(field: Int, v: ByteArray) {
             writeVarint((field.toLong() shl 3) or 2L)
             writeVarint(v.size.toLong())
             buf.write(v, 0, v.size)
         }
 
+        /** Returns the encoded protobuf bytes. */
         fun toByteArray(): ByteArray = buf.toByteArray()
     }
 
+    /** Encodes a protobuf message using the provided writer block. */
     inline fun encode(block: Writer.() -> Unit): ByteArray = Writer().apply(block).toByteArray()
 
+    /** Builds a Webcast heartbeat frame for the numeric room ID. */
     fun buildHeartbeat(roomId: String): ByteArray {
         val numericRoomId = roomId.toLongOrNull() ?: return ByteArray(0)
         val inner = encode { writeUint64(1, numericRoomId) }
@@ -90,6 +105,7 @@ object TikTokProtoCodec {
         }
     }
 
+    /** Builds an audience enter-room frame for the numeric room ID. */
     fun buildEnterRoom(roomId: String): ByteArray {
         val numericRoomId = roomId.toLongOrNull() ?: return ByteArray(0)
         val inner = encode {
@@ -105,6 +121,7 @@ object TikTokProtoCodec {
         }
     }
 
+    /** Builds an acknowled acknowledgement frame with log ID and internal extension. */
     fun buildAck(logId: Long, internalExt: ByteArray): ByteArray = encode {
         writeString(6, "pb")
         writeString(7, "ack")
@@ -112,6 +129,7 @@ object TikTokProtoCodec {
         writeBytes(8, internalExt)
     }
 
+    /** Decompresses gzip payloads within the safety limit or returns data unchanged. */
     fun decompressIfGzipped(data: ByteArray): ByteArray {
         if (data.size >= 2 &&
             (data[0].toInt() and 0xFF) == GZIP_MAGIC_BYTE1 &&
@@ -131,6 +149,7 @@ object TikTokProtoCodec {
         return data
     }
 
+    /** Decodes the outer WebSocket frame envelope. */
     fun decodePushFrame(raw: ByteArray): PushFrame {
         val map = decode(raw)
         return PushFrame(
@@ -140,6 +159,7 @@ object TikTokProtoCodec {
         )
     }
 
+    /** Decodes a full WebSocket frame into events, ACK and live-ended markers. */
     fun decodeServerFrame(
         raw: ByteArray,
         fallbackTime: Long = System.currentTimeMillis()
@@ -269,8 +289,14 @@ object TikTokProtoCodec {
         val diamondCount = giftStruct.getVarint(12).coerceAtLeast(0L)
         val repeatCount = msg.getVarint(5).coerceAtLeast(0L)
         val comboCount = msg.getVarint(6).coerceAtLeast(0L)
-        val effectiveCount = maxOf(repeatCount, comboCount, 1L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        val amount = (diamondCount * effectiveCount.toLong()).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val effectiveCount = maxOf(repeatCount, comboCount, 1L)
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val safeDiamond = diamondCount.coerceAtMost(Int.MAX_VALUE.toLong())
+        val amount = if (effectiveCount > 0 && safeDiamond > Int.MAX_VALUE.toLong() / effectiveCount) {
+            Int.MAX_VALUE
+        } else {
+            (safeDiamond * effectiveCount).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        }
         val giftId = if (giftIdNum > 0L) giftIdNum.toString() else giftName.lowercase(Locale.ROOT)
 
         val (msgId, timeMs) = decodeCommonMeta(msg, wrapperMsgId, fallbackTime)
@@ -346,6 +372,7 @@ object TikTokProtoCodec {
     private fun stableNumericId(stableId: String): Long =
         stableId.hashCode().toLong() and Long.MAX_VALUE
 
+    /** Decodes arbitrary protobuf bytes into a field map with nesting guard. */
     fun decode(data: ByteArray, decodeDepth: Int = 0): ProtoMap {
         if (decodeDepth > MAX_PROTO_NEST_DEPTH) {
             throw IllegalArgumentException("protobuf nesting exceeds max depth ($MAX_PROTO_NEST_DEPTH)")
@@ -353,27 +380,33 @@ object TikTokProtoCodec {
         return Reader(data, 0, data.size, decodeDepth).readMessage()
     }
 
+    /** Field map wrapper with typed accessors for decoded protobuf values. */
     class ProtoMap(
         private val fields: Map<Int, List<Any>>,
         private val decodeDepth: Int
     ) {
+        /** Returns the first varint value for the field, or zero. */
         fun getVarint(field: Int): Long {
             val first = fields[field]?.firstOrNull() ?: return 0L
             return first as? Long ?: 0L
         }
 
+        /** Returns true when the varint field is non-zero. */
         fun getBool(field: Int): Boolean = getVarint(field) != 0L
 
+        /** Returns raw bytes for a length-delimited field or an empty array. */
         fun getRawBytes(field: Int): ByteArray {
             val first = fields[field]?.firstOrNull() ?: return EMPTY_BYTES
             return first as? ByteArray ?: EMPTY_BYTES
         }
 
+        /** Returns a UTF-8 decoded string field or an empty string. */
         fun getString(field: Int): String {
             val bytes = getRawBytes(field)
             return if (bytes.isEmpty()) "" else String(bytes, Charsets.UTF_8)
         }
 
+        /** Returns all non-empty UTF-8 strings for a repeated field. */
         fun getStringList(field: Int): List<String> {
             val values = fields[field] ?: return emptyList()
             val result = ArrayList<String>(values.size)
@@ -385,11 +418,13 @@ object TikTokProtoCodec {
             return result
         }
 
+        /** Decodes a nested message field or returns an empty map. */
         fun getMessage(field: Int): ProtoMap {
             val raw = getRawBytes(field)
             return if (raw.isNotEmpty()) decode(raw, decodeDepth + 1) else EMPTY_MAP
         }
 
+        /** Decodes all nested messages for a repeated field. */
         fun getRepeatedMessages(field: Int): List<ProtoMap> {
             val values = fields[field] ?: return emptyList()
             val result = ArrayList<ProtoMap>(values.size)
@@ -401,6 +436,7 @@ object TikTokProtoCodec {
             return result
         }
 
+        /** Shared empty constants for missing protobuf fields. */
         companion object {
             private val EMPTY_BYTES = ByteArray(0)
             private val EMPTY_MAP = ProtoMap(emptyMap(), 0)
@@ -438,7 +474,7 @@ object TikTokProtoCodec {
                 throw IllegalArgumentException("length-delimited field too large")
             }
             val len = lenLong.toInt()
-            if (pos + len > end) {
+            if (len > end - pos) {
                 throw IllegalArgumentException("truncated length-delimited field")
             }
             val out = data.copyOfRange(pos, pos + len)
@@ -447,7 +483,7 @@ object TikTokProtoCodec {
         }
 
         private fun skipFixed(bytes: Int) {
-            if (pos + bytes > end) {
+            if (bytes > end - pos) {
                 throw IllegalArgumentException("truncated fixed-width field")
             }
             pos += bytes

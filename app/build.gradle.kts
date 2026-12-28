@@ -15,15 +15,15 @@ val signingVars = mapOf(
     "LIVE_PULSE_KEY_PASSWORD" to signingKeyPassword,
 )
 val missingSigningVars = signingVars.filterValues { it == null }.keys
-val isCi = System.getenv("CI").equals("true", ignoreCase = true) ||
-    System.getenv("GITHUB_ACTIONS").equals("true", ignoreCase = true)
-val hasFixedSigning = missingSigningVars.isEmpty()
+val hasCompleteSigning = missingSigningVars.isEmpty()
+val hasPartialSigning = !hasCompleteSigning && missingSigningVars.size < signingVars.size
 
-if (missingSigningVars.isNotEmpty() && (missingSigningVars.size < signingVars.size || isCi)) {
+if (hasPartialSigning) {
     throw GradleException(
-        "Missing required Android signing environment variables: ${missingSigningVars.joinToString(", ")}. " +
-            "Configure GitHub Actions secrets LIVE_PULSE_KEYSTORE_BASE64, LIVE_PULSE_KEYSTORE_PASSWORD, " +
-            "LIVE_PULSE_KEY_ALIAS, and LIVE_PULSE_KEY_PASSWORD."
+        "Incomplete Android signing configuration. Missing environment variables: " +
+            "${missingSigningVars.joinToString(", ")}. Configure all of LIVE_PULSE_KEYSTORE_PATH, " +
+            "LIVE_PULSE_KEYSTORE_PASSWORD, LIVE_PULSE_KEY_ALIAS and LIVE_PULSE_KEY_PASSWORD, " +
+            "or leave all of them unset for a local unsigned/debug build."
     )
 }
 
@@ -35,18 +35,24 @@ android {
         applicationId = "sk.livepulse.studio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.1.2"
+        versionCode = 8
+        versionName = "1.1.6"
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
     }
 
     signingConfigs {
-        if (hasFixedSigning) {
-            val keystoreFile = file(signingKeystorePath!!)
+        if (hasCompleteSigning) {
+            val keystoreFile = file(signingKeystorePath ?: "")
             if (!keystoreFile.isFile) {
-                throw GradleException("LIVE_PULSE_KEYSTORE_PATH does not point to an existing file.")
+                throw GradleException("LIVE_PULSE_KEYSTORE_PATH does not point to an existing keystore file.")
             }
-            create("livePulse") {
+            create("livePulseDebug") {
+                storeFile = keystoreFile
+                storePassword = signingKeystorePassword
+                keyAlias = signingKeyAlias
+                keyPassword = signingKeyPassword
+            }
+            create("livePulseRelease") {
                 storeFile = keystoreFile
                 storePassword = signingKeystorePassword
                 keyAlias = signingKeyAlias
@@ -57,14 +63,16 @@ android {
 
     buildTypes {
         getByName("debug") {
-            if (hasFixedSigning) {
-                signingConfig = signingConfigs.getByName("livePulse")
+            if (hasCompleteSigning) {
+                signingConfig = signingConfigs.getByName("livePulseDebug")
             }
         }
         getByName("release") {
-            if (hasFixedSigning) {
-                signingConfig = signingConfigs.getByName("livePulse")
+            if (hasCompleteSigning) {
+                signingConfig = signingConfigs.getByName("livePulseRelease")
             }
+            isMinifyEnabled = false
+            isDebuggable = false
         }
     }
 
@@ -79,6 +87,20 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+gradle.taskGraph.whenReady {
+    val releaseRequested = allTasks.any { task ->
+        task.name.contains("Release", ignoreCase = true) &&
+            (task.name.startsWith("assemble") || task.name.startsWith("bundle") || task.name.startsWith("package"))
+    }
+    if (releaseRequested && !hasCompleteSigning) {
+        throw GradleException(
+            "Release builds require mandatory signing secrets. Set LIVE_PULSE_KEYSTORE_PATH " +
+                "(decoded from LIVE_PULSE_KEYSTORE_BASE64 in CI), LIVE_PULSE_KEYSTORE_PASSWORD, " +
+                "LIVE_PULSE_KEY_ALIAS and LIVE_PULSE_KEY_PASSWORD. Never commit a keystore or passwords."
+        )
     }
 }
 
