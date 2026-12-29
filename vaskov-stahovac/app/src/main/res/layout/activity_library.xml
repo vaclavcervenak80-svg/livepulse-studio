@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_gradient"
+    android:orientation="vertical">
+
+    <include layout="@layout/toolbar_simple" />
+
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="@dimen/screen_padding"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/filterRow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/filterAll"
+                android:layout_width="wrap_content"
+                android:layout_height="64dp"
+                android:contentDescription="@string/library_filter_all"
+                android:minWidth="120dp"
+                android:text="@string/library_filter_all"
+                android:textColor="@color/on_primary"
+                android:textSize="17sp"
+                app:backgroundTint="@color/primary" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/filterVideo"
+                android:layout_width="wrap_content"
+                android:layout_height="64dp"
+                android:layout_marginStart="10dp"
+                android:contentDescription="@string/library_filter_video"
+                android:minWidth="120dp"
+                android:text="@string/library_filter_video"
+                android:textColor="@color/on_secondary"
+                android:textSize="17sp"
+                app:backgroundTint="@color/secondary" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/filterAudio"
+                android:layout_width="wrap_content"
+                android:layout_height="64dp"
+                android:layout_marginStart="10dp"
+                android:contentDescription="@string/library_filter_audio"
+                android:minWidth="120dp"
+                android:text="@string/library_filter_audio"
+                android:textColor="@color/on_secondary"
+                android:textSize="17sp"
+                app:backgroundTint="@color/secondary" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <TextView
+        android:id="@+id/emptyText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:padding="@dimen/screen_padding"
+        android:text="@string/library_empty"
+        android:textColor="@color/ink_secondary"
+        android:textSize="18sp" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/libraryList"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:paddingHorizontal="@dimen/screen_padding"
+        android:paddingBottom="@dimen/screen_padding" />
+</LinearLayout>
