@@ -1,6 +1,9 @@
 package sk.vasek.stahovac.data
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import sk.vasek.stahovac.domain.DownloadItem
@@ -10,57 +13,66 @@ import sk.vasek.stahovac.domain.MediaKind
 import sk.vasek.stahovac.domain.StorageLocation
 import java.io.File
 
-/** Atomické ukladanie zoznamu sťahovaní do súkromného súboru aplikácie. */
+/**
+ * Atomické ukladanie zoznamu sťahovaní do súkromného súboru aplikácie.
+ *
+ * Zoznam je zároveň reaktívny ([items]), takže Compose obrazovky sa
+ * aktualizujú bez ručného oslovovania poslucháčov.
+ */
 class DownloadStore(context: Context) {
 
     private val file = File(context.filesDir, "stiahnutia.json")
     private val lock = Any()
 
-    @Volatile
-    private var items: List<DownloadItem> = emptyList()
+    private val _items = MutableStateFlow<List<DownloadItem>>(emptyList())
+
+    /** Aktuálny zoznam všetkých položiek (sťahované, dokončené, prerušené). */
+    val items: StateFlow<List<DownloadItem>> = _items.asStateFlow()
 
     init {
+        val loaded = loadFromDisk()
+        // Po reštarte sa žiadne sťahovanie nespustí samo – iba sa označí ako pozastavené.
+        val restored = DownloadStateMachine.restoreAfterRestart(loaded)
+        if (restored != loaded) writeToDisk(restored)
+        _items.value = restored
+    }
+
+    fun all(): List<DownloadItem> = _items.value
+
+    fun find(id: String): DownloadItem? = _items.value.firstOrNull { it.id == id }
+
+    fun active(): List<DownloadItem> = _items.value.filter { it.state in ACTIVE_STATES }
+
+    fun completed(): List<DownloadItem> =
+        _items.value.filter { it.state == DownloadState.COMPLETED }
+            .sortedByDescending { it.updatedAt }
+
+    fun upsert(item: DownloadItem): DownloadItem {
+        val updated = item.copy(updatedAt = System.currentTimeMillis())
         synchronized(lock) {
-            items = loadFromDisk()
-            val restored = DownloadStateMachine.restoreAfterRestart(items)
-            if (restored != items) {
-                items = restored
-                writeToDisk(restored)
-            }
+            commit(_items.value.filterNot { it.id == item.id } + updated)
+        }
+        return updated
+    }
+
+    fun update(id: String, transform: (DownloadItem) -> DownloadItem): DownloadItem? {
+        synchronized(lock) {
+            val current = _items.value.firstOrNull { it.id == id } ?: return null
+            val updated = transform(current).copy(updatedAt = System.currentTimeMillis())
+            commit(_items.value.map { if (it.id == id) updated else it })
+            return updated
         }
     }
 
-    fun all(): List<DownloadItem> = synchronized(lock) { items }
-
-    fun find(id: String): DownloadItem? = synchronized(lock) { items.firstOrNull { it.id == id } }
-
-    fun active(): List<DownloadItem> = synchronized(lock) {
-        items.filter { it.state in ACTIVE_STATES }
+    fun remove(id: String) {
+        synchronized(lock) {
+            commit(_items.value.filterNot { it.id == id })
+        }
     }
 
-    fun completed(): List<DownloadItem> = synchronized(lock) {
-        items.filter { it.state == DownloadState.COMPLETED }
-            .sortedByDescending { it.updatedAt }
-    }
-
-    fun upsert(item: DownloadItem): DownloadItem = synchronized(lock) {
-        val updated = item.copy(updatedAt = System.currentTimeMillis())
-        items = items.filterNot { it.id == item.id } + updated
-        writeToDisk(items)
-        updated
-    }
-
-    fun update(id: String, transform: (DownloadItem) -> DownloadItem): DownloadItem? = synchronized(lock) {
-        val current = items.firstOrNull { it.id == id } ?: return@synchronized null
-        val updated = transform(current).copy(updatedAt = System.currentTimeMillis())
-        items = items.map { if (it.id == id) updated else it }
-        writeToDisk(items)
-        updated
-    }
-
-    fun remove(id: String) = synchronized(lock) {
-        items = items.filterNot { it.id == id }
-        writeToDisk(items)
+    private fun commit(list: List<DownloadItem>) {
+        writeToDisk(list)
+        _items.value = list
     }
 
     private fun loadFromDisk(): List<DownloadItem> {

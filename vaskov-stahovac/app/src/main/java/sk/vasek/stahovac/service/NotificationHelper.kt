@@ -11,7 +11,7 @@ import sk.vasek.stahovac.R
 import sk.vasek.stahovac.domain.DownloadItem
 import sk.vasek.stahovac.domain.DownloadState
 import sk.vasek.stahovac.domain.DownloadStateMachine
-import sk.vasek.stahovac.ui.DownloadsActivity
+import sk.vasek.stahovac.ui.MainActivity
 
 object NotificationHelper {
 
@@ -118,7 +118,8 @@ object NotificationHelper {
     }
 
     private fun openDownloadsIntent(context: Context): PendingIntent {
-        val intent = Intent(context, DownloadsActivity::class.java)
+        val intent = Intent(context, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_ROUTE, MainActivity.ROUTE_DOWNLOADS)
         return PendingIntent.getActivity(
             context, REQUEST_CODE, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )

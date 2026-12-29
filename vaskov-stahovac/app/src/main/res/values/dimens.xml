@@ -1,7 +1,0 @@
-<resources>
-    <dimen name="screen_padding">20dp</dimen>
-    <dimen name="card_padding">20dp</dimen>
-    <dimen name="gap_small">12dp</dimen>
-    <dimen name="gap_medium">16dp</dimen>
-    <dimen name="gap_large">24dp</dimen>
-</resources>

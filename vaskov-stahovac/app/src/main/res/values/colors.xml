@@ -1,32 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Vysoký kontrast: tmavý text na svetlých kartách, tmavé tlačidlá s bielym textom. -->
-    <color name="ink">#101C26</color>
-    <color name="ink_secondary">#334554</color>
-    <color name="card">#FFFFFF</color>
-    <color name="card_outline">#B8CAD6</color>
-
+    <!--
+      Iba farby používané priamo v XML (téma aplikácie a adaptive icon).
+      Paleta rozhrania je v Compose súbore ui/theme/Theme.kt – farby sú
+      tam konštantné a testovateľné.
+    -->
     <color name="primary">#0B4F6C</color>
-    <color name="on_primary">#FFFFFF</color>
-    <color name="primary_container">#D9EEF7</color>
-    <color name="on_primary_container">#07384D</color>
-
-    <color name="secondary">#5B3678</color>
-    <color name="on_secondary">#FFFFFF</color>
-    <color name="secondary_container">#EDE3F7</color>
-    <color name="on_secondary_container">#3E1F58</color>
-
-    <color name="tertiary">#844908</color>
-    <color name="on_tertiary">#FFFFFF</color>
-
-    <color name="error">#A3211A</color>
-    <color name="on_error">#FFFFFF</color>
-    <color name="error_container">#FCE8E6</color>
-    <color name="on_error_container">#7F1711</color>
-
-    <color name="success">#14532D</color>
-
     <color name="gradient_start">#E6F2F8</color>
-    <color name="gradient_middle">#F2F1FA</color>
-    <color name="gradient_end">#F7EFF4</color>
-    <color name="track">#D3E2EB</color>
 </resources>

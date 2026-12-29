@@ -6,7 +6,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import sk.vasek.stahovac.domain.DownloadItem
 import sk.vasek.stahovac.domain.DownloadState
@@ -36,11 +40,21 @@ class DownloadEngine(
     private val network: NetworkClient = NetworkClient()
 ) {
 
+    /** Poslucháči notifikácií (služba). Rozhranie je zámerne úzke. */
     interface Listener {
         fun onProgress(item: DownloadItem)
-        fun onAnnouncement(text: String)
         fun onQueueChanged()
     }
+
+    /**
+     * Hovorené správy pre TalkBack (napr. „Sťahujem video, 40 percent“).
+     * Obrazovky ich zbierajú a oznamujú cez [android.view.View.announceForAccessibility].
+     */
+    private val _announcements = MutableSharedFlow<String>(
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val announcements: SharedFlow<String> = _announcements.asSharedFlow()
 
     private val listeners = CopyOnWriteArrayList<Listener>()
     private val scope = CoroutineScope(SupervisorJob() + SINGLE_THREAD)
@@ -407,7 +421,7 @@ class DownloadEngine(
                     "Sťahujem ${item.title}, $pct"
                 }
             }
-            listeners.forEach { it.onAnnouncement(text) }
+            _announcements.tryEmit(text)
         }
     }
 

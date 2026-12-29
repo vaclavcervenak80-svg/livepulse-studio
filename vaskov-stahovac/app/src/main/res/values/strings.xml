@@ -1,56 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Vaškov sťahovač</string>
 
-    <!-- Hlavná obrazovka -->
+    <!-- ===================== Hlavná obrazovka ===================== -->
     <string name="main_heading">Vaškov sťahovač</string>
     <string name="main_subtitle">Bezpečné sťahovanie vlastných a oprávnených médií</string>
     <string name="main_legal_note">Iba priame odkazy a nešifrované HLS streamy, na ktoré máte oprávnenie.</string>
     <string name="main_insert_link">VLOŽIŤ ODKAZ</string>
-    <string name="main_insert_link_cd">Vložiť odkaz. Najväčšie tlačidlo. Otvorí vkladanie odkazu zo schránky alebo zo zdieľania.</string>
+    <string name="main_insert_link_cd">Vložiť odkaz. Najväčšie tlačidlo na tejto obrazovke. Otvorí vloženie odkazu zo schránky, jeho overenie a výber kvality.</string>
     <string name="main_download">STIAHNUŤ</string>
-    <string name="main_download_cd">Stiahnuť. Otvorí prehľad aktívnych sťahovaní, kde možno pozastaviť, pokračovať, zrušiť alebo opakovať sťahovanie.</string>
+    <string name="main_download_cd">Stiahnuť. Otvorí prehľad sťahovaní, kde možno pozastaviť, pokračovať, zrušiť alebo opakovať sťahovanie.</string>
     <string name="main_library">Moje stiahnuté</string>
     <string name="main_library_cd">Moje stiahnuté. Otvorí knižnicu stiahnutých videí a zvukov a prehrávač.</string>
     <string name="main_settings">Nastavenia</string>
     <string name="main_settings_cd">Nastavenia. Kvalita, iba Wi-Fi, hovorený priebeh, veľkosť textu a miesto ukladania.</string>
     <string name="main_active_status">Aktívne sťahovania: %1$d</string>
+    <string name="main_active_status_zero">Žiadne aktívne sťahovania</string>
 
-    <!-- Spoločné -->
+    <!-- ===================== Spoločné ===================== -->
     <string name="back_cd">Späť na predchádzajúcu obrazovku</string>
     <string name="ok">OK</string>
     <string name="cancel">Zrušiť</string>
+    <string name="save">Uložiť</string>
+    <string name="error_heading">Chyba</string>
+    <string name="loading">Načítavam…</string>
     <string name="notification_permission_title">Povoliť notifikácie</string>
-    <string name="notification_permission_message">Notifikácie zobrazia priebeh sťahovania na pozadí a umožnia ho ovládať. Sú potrebné aj pre oznámenia pre TalkBack.</string>
+    <string name="notification_permission_message">Notifikácie zobrazia priebeh sťahovania na pozadí a umožnia ho ovládať priamo z panela notifikácií. Sú potrebné aj pre hovorené oznámenia pre TalkBack.</string>
     <string name="notification_permission_denied">Notifikácie sú vypnuté. Sťahovanie bude pokračovať, ale priebeh uvidíte v aplikácii.</string>
 
-    <!-- Vloženie odkaz -->
+    <!-- ===================== Vloženie odkazu ===================== -->
     <string name="link_heading">Vložiť odkaz</string>
     <string name="link_field_label">Odkaz na médium</string>
+    <string name="link_field_hint">https://…</string>
     <string name="link_field_cd">Odkaz na médium. Zadajte alebo vložte adresu http alebo https na vlastný priamy súbor alebo nešifrovaný HLS zoznam.</string>
     <string name="link_paste">Vložiť zo schránky</string>
     <string name="link_paste_cd">Vložiť zo schránky. Skopíruje text zo schránky do poľa odkazu.</string>
     <string name="link_check">Skontrolovať odkaz</string>
-    <string name="link_check_cd">Skontrolovať odkaz. Overí adresu, získa názov, typ a veľkosť a ponúkne dostupné kvality.</string>
+    <string name="link_check_cd">Skontrolovať odkaz. Overí adresu, získa názov, typ a veľkosť a ponúkne dostupné kvality. Po overení vyberte kvalitu a stlačte Spustiť sťahovanie.</string>
     <string name="link_start_download">Spustiť sťahovanie</string>
     <string name="link_start_download_cd">Spustiť sťahovanie vybranej kvality na pozadí.</string>
     <string name="link_preview_heading">Informácie o médiu</string>
+    <string name="link_next_step">Ďalší krok: vyberte kvalitu a stlačte Spustiť sťahovanie.</string>
     <string name="link_name">Názov: %1$s</string>
     <string name="link_type">Typ: %1$s</string>
     <string name="link_size">Veľkosť: %1$s</string>
     <string name="link_size_unknown">Veľkosť: server neuviedol</string>
     <string name="link_quality_heading">Vyberte kvalitu</string>
-    <string name="link_quality_cd">Vybrať kvalitu %1$s</string>
     <string name="link_checking">Overujem odkaz, čakajte…</string>
     <string name="link_empty_error">Zadajte odkaz, ktorý chcete skontrolovať.</string>
     <string name="link_clipboard_empty">Schránka je prázdna alebo neobsahuje textový odkaz.</string>
     <string name="link_shared_received">Prijatý zdieľaný odkaz</string>
     <string name="link_legal_banner">Sťahovať možno iba vlastné, licencované alebo výslovne oprávnené médiá. Aplikácia neobchádza DRM, prihlasovanie ani iné ochrany.</string>
+    <string name="link_rejected_heading">Odkaz nebol prijatý</string>
+    <string name="link_check_failed">Odkaz sa nepodarilo overiť. Skontrolujte pripojenie na internet a skúste to znova.</string>
+    <string name="link_announce_ready">Odkaz je v poriadku. %1$s. %2$s. %3$s.</string>
     <string name="download_started">Sťahovanie spustené: %1$s</string>
 
-    <!-- Aktívne sťahovania -->
+    <!-- ===================== Aktívne sťahovania ===================== -->
     <string name="downloads_heading">Aktívne sťahovania</string>
-    <string name="downloads_empty">Žiadne aktívne sťahovania. Vložte odkaz a spustite sťahovanie.</string>
+    <string name="downloads_empty_title">Žiadne aktívne sťahovania</string>
+    <string name="downloads_empty">Vložte odkaz a spustite sťahovanie. Rozpracované sťahovanie nájdete v tomto zozname.</string>
+    <string name="downloads_completed_hint">Dokončené sťahovania nájdete v knižnici Moje stiahnuté.</string>
     <string name="download_progress">%1$d %%</string>
+    <string name="download_progress_unknown">Priebeh sa zisťuje</string>
+    <string name="download_amount">%1$s z %2$s</string>
+    <string name="download_amount_partial">%1$s z neznámej veľkosti</string>
+    <string name="download_speed">Rýchlosť %1$s/s</string>
+    <string name="download_speed_unknown">Rýchlosť sa zisťuje</string>
+    <string name="download_remaining">Zostáva %1$s</string>
+    <string name="download_remaining_unknown">Zostávajúci čas sa zisťuje</string>
+    <string name="download_row_cd">%1$s. %2$s. %3$s. %4$s. %5$s.</string>
+    <string name="download_done_cd">Sťahovanie %1$s je dokončené. Otvoriť knižnicu.</string>
     <string name="action_pause">Pozastaviť</string>
     <string name="action_pause_cd">Pozastaviť sťahovanie %1$s</string>
     <string name="action_resume">Pokračovať</string>
@@ -60,9 +80,12 @@
     <string name="action_retry">Opakovať</string>
     <string name="action_retry_cd">Opakovať sťahovanie %1$s po chybe</string>
     <string name="action_open_library">Otvoriť knižnicu</string>
-    <string name="action_open_library_cd">Otvoriť knižnicu Moje stiahnuté</string>
+    <string name="announce_pause">Pozastavujem sťahovanie %1$s.</string>
+    <string name="announce_resume">Pokračujem v sťahovaní %1$s.</string>
+    <string name="announce_cancel">Ruším sťahovanie %1$s.</string>
+    <string name="announce_retry">Opakujem sťahovanie %1$s.</string>
 
-    <!-- Notifikácie -->
+    <!-- ===================== Notifikácie ===================== -->
     <string name="notification_channel">Priebeh sťahovania</string>
     <string name="notification_channel_desc">Oznámenia o priebehu a ovládaní sťahovania na pozadí.</string>
     <string name="notification_downloading_title">Sťahuje sa: %1$s</string>
@@ -76,29 +99,53 @@
     <string name="notification_action_cancel">Zrušiť</string>
     <string name="notification_action_retry">Opakovať</string>
 
-    <!-- Knižnica a prehrávač -->
+    <!-- ===================== Knižnica ===================== -->
     <string name="library_heading">Moje stiahnuté</string>
+    <string name="library_search_label">Hľadať v knižnici</string>
+    <string name="library_search_placeholder">Názov stiahnutého média</string>
+    <string name="library_search_cd">Hľadať podľa názvu. Výsledky sa zobrazia hneď po zadaní.</string>
+    <string name="library_search_clear_cd">Vymazať hľadaný text</string>
+    <string name="library_sort_cd">Zoradiť zoznam. Aktuálne zoradenie: %1$s</string>
+    <string name="sort_newest">Najnovšie</string>
+    <string name="sort_oldest">Najstaršie</string>
+    <string name="sort_name">Názov A po Z</string>
+    <string name="sort_size">Od najväčšej veľkosti</string>
     <string name="library_filter_all">Všetko</string>
     <string name="library_filter_video">Videá</string>
     <string name="library_filter_audio">Zvuky</string>
+    <string name="library_count">Položiek: %1$d</string>
     <string name="library_empty">Zatiaľ nemáte žiadne dokončené stiahnutie. Vložte odkaz a stiahnite vlastné médium.</string>
+    <string name="library_empty_filtered">Žiadne výsledky pre „%1$s“.</string>
     <string name="library_item_cd">%1$s, %2$s, veľkosť %3$s, %4$s. Stlačením otvoríte prehrávač.</string>
     <string name="library_resume_badge">Pokračovať od %1$s</string>
+    <string name="library_actions_cd">Akcie pre %1$s</string>
+    <string name="library_rename">Premenovať</string>
+    <string name="library_rename_cd">Premenovať %1$s</string>
+    <string name="library_rename_title">Premenovať položku</string>
+    <string name="library_rename_label">Nový názov</string>
+    <string name="library_rename_empty">Zadajte nový názov.</string>
+    <string name="library_rename_done">Názov bol zmenený.</string>
+    <string name="library_share_cd">Zdieľať alebo otvoriť %1$s v inej aplikácii</string>
     <string name="library_delete_cd">Odstrániť %1$s z knižnice a z úložiska</string>
     <string name="delete_confirm_title">Odstrániť stiahnutý súbor?</string>
     <string name="delete_confirm_message">Súbor %1$s bude natrvalo odstránený z úložiska. Toto konanie nemožno vrátiť späť.</string>
     <string name="delete_done">Súbor bol odstránený.</string>
 
+    <!-- ===================== Prehrávač ===================== -->
+    <string name="player_heading">Prehrávač</string>
     <string name="player_play">Prehrať</string>
     <string name="player_pause">Pozastaviť</string>
     <string name="player_play_cd">Prehrať alebo pozastaviť %1$s</string>
     <string name="player_rewind">Späť 10 sekúnd</string>
-    <string name="player_rewind_cd">Posunúť o 10 sekúnd dozadu</string>
+    <string name="player_rewind_cd">Posunúť prehrávanie o 10 sekúnd dozadu</string>
     <string name="player_forward">Vpred 10 sekúnd</string>
-    <string name="player_forward_cd">Posunúť o 10 sekúnd dopredu</string>
+    <string name="player_forward_cd">Posunúť prehrávanie o 10 sekúnd dopredu</string>
     <string name="player_seek_cd">Posunúť pozíciu prehrávania. Aktuálna pozícia %1$s z %2$s.</string>
     <string name="player_position">%1$s / %2$s</string>
     <string name="player_resume_info">Pokračujem od uloženej pozície %1$s</string>
+    <string name="player_buffering">Načítavam prehrávanie…</string>
+    <string name="player_error_heading">Prehrávanie sa nepodarilo spustiť</string>
+    <string name="player_audio_placeholder">Zvukový súbor sa prehráva bez obrazu.</string>
     <string name="player_share">Zdieľať alebo otvoriť</string>
     <string name="player_share_cd">Zdieľať alebo otvoriť súbor %1$s v inej aplikácii</string>
     <string name="player_delete">Odstrániť</string>
@@ -107,7 +154,7 @@
     <string name="share_chooser">Otvoriť alebo zdieľať súbor</string>
     <string name="share_no_app">Nenašla sa aplikácia, ktorá by súbor otvorila.</string>
 
-    <!-- Nastavenia -->
+    <!-- ===================== Nastavenia ===================== -->
     <string name="settings_heading">Nastavenia</string>
     <string name="settings_download_group">Sťahovanie</string>
     <string name="settings_quality">Predvolená kvalita</string>
@@ -115,12 +162,19 @@
     <string name="settings_wifi">Iba cez Wi-Fi</string>
     <string name="settings_wifi_desc">Sťahovať iba pri pripojení na Wi-Fi, nie cez mobilné dáta.</string>
     <string name="settings_storage">Miesto ukladania</string>
+    <string name="settings_storage_group">Úložisko</string>
     <string name="settings_storage_cd">Miesto ukladania dokončených súborov. Stlačením otvoríte voľby.</string>
+    <string name="settings_current_value">Aktuálna hodnota: %1$s</string>
+    <string name="announce_quality">Predvolená kvalita: %1$s</string>
+    <string name="announce_text_scale">Veľkosť textu: %1$s</string>
+    <string name="announce_storage">Miesto ukladania: %1$s</string>
+    <string name="settings_storage_note">Priečinok Stiahnuté je dostupný od Androidu 10. Na starších verziách sa používa úložisko aplikácie.</string>
     <string name="settings_accessibility_group">Pristupnosť a zobrazenie</string>
     <string name="settings_spoken_progress">Hovorený priebeh</string>
     <string name="settings_spoken_progress_desc">Oznámiť priebeh sťahovania cez TalkBack bez častého zahlcovania.</string>
     <string name="settings_text_scale">Veľkosť textu</string>
     <string name="settings_text_scale_cd">Veľkosť textu v aplikácii. Stlačením otvoríte voľby.</string>
+    <string name="settings_text_scale_note">Zmena sa prejaví okamžite na všetkých obrazovkách.</string>
     <string name="settings_about_group">O aplikácii</string>
     <string name="settings_about">Vaškov sťahovač 1.0 slúži výhradne na sťahovanie vlastných, licencovaných alebo výslovne oprávnených médií z priamych odkazov a nešifrovaných HLS streamov. Neobsahuje analytiku ani reklamy.</string>
 </resources>

@@ -62,11 +62,6 @@ class DownloadService : Service(), DownloadEngine.Listener {
         }
     }
 
-    override fun onAnnouncement(text: String) {
-        // Hovorené oznámenia zabezpečuje aktívna obrazovka cez TalkBack;
-        // notifikácia už zobrazuje priebeh bez zvukového zahlcovania.
-    }
-
     override fun onQueueChanged() {
         updateNotification()
         val running = engine.store.active().any {
