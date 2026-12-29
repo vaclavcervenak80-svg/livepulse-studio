@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   build:
-    name: Build debug APK
+    name: Build signed release APK
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -33,13 +33,43 @@ jobs:
           java-version: "17"
           cache: gradle
           cache-dependency-path: vaskov-stahovac/**/*.gradle*
-      - name: Test, lint and build debug APK
+      - name: Test, lint and build APKs
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
-      - name: Upload debug APK
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:lintDebug
+      - name: Generate new keystore and sign release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          APKSIGNER="$BUILD_TOOLS/apksigner"
+          ZIPALIGN="$BUILD_TOOLS/zipalign"
+          AAPT="$BUILD_TOOLS/aapt"
+          UNSIGNED="app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ ! -f "$UNSIGNED" ]; then UNSIGNED="app/build/outputs/apk/release/app-release.apk"; fi
+          ls -l app/build/outputs/apk/debug app/build/outputs/apk/release
+          PASS="$(openssl rand -hex 24)"
+          echo "::add-mask::$PASS"
+          KEYSTORE="$RUNNER_TEMP/vaskov-release.jks"
+          keytool -genkeypair -v -keystore "$KEYSTORE" -alias vaskov -keyalg RSA -keysize 2048 -validity 10000 -storepass "$PASS" -keypass "$PASS" -dname "CN=Vaskov Stahovac, OU=Android, O=Vaskov, L=Bratislava, C=SK"
+          "$ZIPALIGN" -f -p 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
+          mkdir -p "$GITHUB_WORKSPACE/artifact"
+          "$APKSIGNER" sign --ks "$KEYSTORE" --ks-key-alias vaskov --ks-pass "pass:$PASS" --key-pass "pass:$PASS" --out "$GITHUB_WORKSPACE/artifact/vaskov-stahovac-release.apk" "$RUNNER_TEMP/aligned.apk"
+          rm -f "$KEYSTORE" "$RUNNER_TEMP/aligned.apk"
+          {
+            echo "Package a verzia:"
+            "$AAPT" dump badging "$GITHUB_WORKSPACE/artifact/vaskov-stahovac-release.apk" | head -n 1
+            echo ""
+            echo "Novy release certifikat:"
+            "$APKSIGNER" verify --verbose --print-certs "$GITHUB_WORKSPACE/artifact/vaskov-stahovac-release.apk"
+            echo ""
+            echo "Povodny debug certifikat z toho isteho behu:"
+            "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
+          } | tee "$GITHUB_WORKSPACE/artifact/certifikat.txt"
+          grep -q "name='sk.vasek.stahovac'" "$GITHUB_WORKSPACE/artifact/certifikat.txt"
+      - name: Upload signed release APK
         uses: actions/upload-artifact@v4
         with:
-          name: vaskov-stahovac-debug-apk
-          path: vaskov-stahovac/app/build/outputs/apk/debug/app-debug.apk
+          name: vaskov-stahovac-release-apk
+          path: artifact/
           if-no-files-found: error
