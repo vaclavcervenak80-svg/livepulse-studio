@@ -1,0 +1,45 @@
+name: Android Vaskov stahovac
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - opencode/52521738280
+    paths:
+      - "vaskov-stahovac/**"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "vaskov-stahovac/**"
+      - ".github/workflows/android.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build debug APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: vaskov-stahovac
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: vaskov-stahovac/**/*.gradle*
+      - name: Test, lint and build debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaskov-stahovac-debug-apk
+          path: vaskov-stahovac/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
