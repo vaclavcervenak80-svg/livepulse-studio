@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Moje prompty a moje správy 2026</string>
+
+    <string name="header_title">Moje prompty a moje správy</string>
+    <string name="header_subtitle">Offline diktovanie · slovenčina</string>
+    <string name="model_status_loading">Pripravujem offline model…</string>
+    <string name="model_status_ready">TinyASR pripravené · slovenčina (sk)</string>
+    <string name="model_status_unavailable">Offline ASR nedostupné</string>
+    <string name="cd_model_info">Informácie o offline rozpoznávaní reči a licencii modelu</string>
+
+    <string name="dictate_button">DIKTOVAŤ</string>
+    <string name="cd_dictate_start">Diktovať. Spustí offline rozpoznávanie slovenskej reči cez TinyASR.</string>
+    <string name="dictate_stop_button">ZASTAVIŤ A SPRACOVAŤ</string>
+    <string name="cd_dictate_stop">Zastaviť nahrávanie a rozpoznať text offline.</string>
+    <string name="cd_dictate_busy">Spracúvam zvuk, čakajte prosím.</string>
+
+    <string name="status_ready">Stlačte DIKTOVAŤ, hovorte slovensky a potom zastavte. Všetko prebieha offline.</string>
+    <string name="status_recording">Počúvam… %1$d s z %2$d s. Hovorte zreteľne.</string>
+    <string name="status_transcribing">Spracúvam nahraný zvuk offline…</string>
+    <string name="status_dictated">Text bol rozpoznaný. Skontrolujte ho a prípadne vyčistite.</string>
+
+    <string name="editor_label">Text promptu alebo správy</string>
+    <string name="cd_editor">Edítor textu promptu alebo správy. Zadajte text ručne alebo ho nadiktujte.</string>
+    <string name="editor_placeholder">Nadiktujte prompt alebo napíšte správu…</string>
+    <string name="word_count">%1$d slov · %2$d znakov</string>
+
+    <string name="cleanup_title">Čistenie promptu</string>
+    <string name="chip_spaces">Medzery</string>
+    <string name="chip_punctuation">Interpunkcia</string>
+    <string name="chip_capitalize">Veľké písmená</string>
+    <string name="chip_paragraphs">Odseky</string>
+    <string name="chip_fillers">Výplňové slová</string>
+    <string name="cd_chip_on">Zapnuté: %1$s. ťuknutím vypnete.</string>
+    <string name="cd_chip_off">Vypnuté: %1$s. ťuknutím zapnete.</string>
+
+    <string name="action_clean">Vyčistiť prompt</string>
+    <string name="cd_clean">Vyčistiť text: medzery, interpunkcia, veľké písmená a odseky podľa zvolených možností.</string>
+    <string name="action_copy">Kopírovať</string>
+    <string name="cd_copy">Kopírovať text do schránky.</string>
+    <string name="action_save_prompt">Uložiť ako prompt</string>
+    <string name="cd_save_prompt">Uložiť text medzi moje prompty v zariadení.</string>
+    <string name="action_save_message">Uložiť ako správu</string>
+    <string name="cd_save_message">Uložiť text medzi moje správy v zariadení.</string>
+    <string name="action_share">Zdieľať</string>
+    <string name="cd_share">Zdieľať text cez systémové zdieľanie.</string>
+    <string name="action_clear">Vymazať editor</string>
+    <string name="cd_clear">Vymazať text v editore.</string>
+
+    <string name="tab_editor">Nový text</string>
+    <string name="tab_prompts">Moje prompty</string>
+    <string name="tab_messages">Moje správy</string>
+    <string name="cd_tab_editor">Nový text, späť na diktovanie a úpravu.</string>
+    <string name="cd_tab_prompts">Zoznam uložených mojich promptov.</string>
+    <string name="cd_tab_messages">Zoznam uložených mojich správ.</string>
+
+    <string name="search_label">Hľadať v uložených textoch</string>
+    <string name="cd_search">Hľadať v uložených textoch bez ohľadu na diakritiku.</string>
+    <string name="empty_list">Zatiaľ tu nič nie je. Nadiktujte alebo napíšte text a uložte ho.</string>
+    <string name="item_open">Otvoriť v editore</string>
+    <string name="cd_open_item">Otvoriť položku %1$s v editore.</string>
+    <string name="cd_copy_item">Kopírovať položku %1$s do schránky.</string>
+    <string name="cd_share_item">Zdieľať položku %1$s.</string>
+    <string name="cd_delete_item">Odstrániť položku %1$s.</string>
+
+    <string name="dialog_delete_title">Odstrániť uložený text?</string>
+    <string name="dialog_delete_message">Položka „%1$s“ sa natrvalo odstráni z tohto zariadenia.</string>
+    <string name="dialog_cancel">Zrušiť</string>
+    <string name="dialog_delete">Odstrániť</string>
+    <string name="dialog_ok">Rozumiem</string>
+
+    <string name="info_title">Offline diktovanie a licencie</string>
+    <string name="info_body">Engine: TinyASR (Apache-2.0), model pl-cs-sk.tzf obsahuje slovenčinu (sk), poľštinu a češtinu. Model aj Silero VAD (MIT) sú zabalené priamo v aplikácii; audio sa nikdy neodosiela zo zariadenia a aplikácia nemá oprávnenie na internet.\n\nTrénovacie dáta modelu: YODAS v3 (CC BY 3.0). Overené: model sa načítal a obsahuje kód sk (API v10); reálne diktovanie z mikrofónu na fyzickom zariadení nebolo v zostavovacom prostredí overené.\n\nVýplňové slová sa odstraňujú iba opatrne zo známeho zoznamu a len vtedy, ak vo vete zostanú iné slová.</string>
+
+    <string name="msg_copied">Text skopírovaný do schránky.</string>
+    <string name="msg_saved_prompt">Uložené medzi moje prompty.</string>
+    <string name="msg_saved_message">Uložené medzi moje správy.</string>
+    <string name="msg_cleaned">Text bol vyčistený.</string>
+    <string name="msg_empty_text">Najprv zadajte alebo nadiktujte text.</string>
+    <string name="msg_deleted">Položka bola odstránená.</string>
+    <string name="msg_no_share">Nepodarilo sa otvoriť zdieľanie.</string>
+    <string name="msg_permission_denied">Povolenie na mikrofón bolo odmietnuté. Diktovanie nie je možné, text môžete zadať ručne.</string>
+</resources>
