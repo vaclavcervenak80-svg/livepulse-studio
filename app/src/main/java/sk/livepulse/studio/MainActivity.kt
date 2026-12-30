@@ -3,8 +3,11 @@ package sk.livepulse.studio
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
@@ -36,6 +39,7 @@ import kotlin.random.Random
 private const val TEXT_CANCEL = "Zrušiť"
 private const val TEXT_CONNECT_UPPER = "PRIPOJIŤ NA LIVE"
 private const val TEXT_CONNECT = "Pripojiť na LIVE"
+private const val DEVELOPER_EMAIL = "vaclavcervenak80@gmail.com"
 
 /**
  * Main Android activity hosting the LivePulse Studio UI, pages and dialogs.
@@ -67,6 +71,7 @@ class MainActivity : Activity() {
     private var listenerRegistered = false
     private var page = 0
     private var actionSection: ActionSection? = null
+    private var developerContactOpen = false
     private var eventFilter: EventType? = null
     private var pendingPermissionAction: (() -> Unit)? = null
 
@@ -147,6 +152,16 @@ class MainActivity : Activity() {
         pendingPermissionAction = null
         pending?.invoke()
         if (::pageBody.isInitialized && page == 3) render()
+    }
+
+    /** Handles system back navigation from the developer contact screen. */
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onBackPressed() {
+        if (developerContactOpen) {
+            closeDeveloperContact()
+        } else {
+            super.onBackPressed()
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -364,6 +379,10 @@ class MainActivity : Activity() {
         updateNavButtons()
         pageBody.removeAllViews()
         currentContainer = pageBody
+        if (developerContactOpen) {
+            developerContactPage()
+            return
+        }
         when (page) {
             0 -> dashboard()
             1 -> eventsPage()
@@ -376,6 +395,7 @@ class MainActivity : Activity() {
         val safeIndex = index.coerceIn(0, pages.lastIndex)
         page = safeIndex
         actionSection = null
+        developerContactOpen = false
         render()
         announce("Strana ${safeIndex + 1} z ${pages.size}: ${pages[safeIndex]}")
     }
@@ -383,6 +403,7 @@ class MainActivity : Activity() {
     private fun openSection(section: ActionSection) {
         page = 2
         actionSection = section
+        developerContactOpen = false
         render()
         announce("Sekcia ${section.title}, strana 1 z 1")
     }
@@ -1093,9 +1114,53 @@ class MainActivity : Activity() {
     private fun aboutCard() {
         card {
             cardTitle("O aplikácii")
-            label("LivePulse Studio · verzia 1.1.7 (9)")
+            label("LivePulse Studio · verzia 1.1.8 (10)")
             label(getString(R.string.app_signature))
             metaLabel("Natívna slovenská Android aplikácia pre čítanie TikTok LIVE komentárov, veľkých darčekov, pravidlá, body a ciele.")
+            actionButton("Kontakt na vývojára", "Otvoriť kontaktné informácie na vývojára") {
+                openDeveloperContact()
+            }
+        }
+    }
+
+    private fun openDeveloperContact() {
+        page = 3
+        developerContactOpen = true
+        render()
+        announce("Kontakt na vývojára")
+    }
+
+    private fun closeDeveloperContact() {
+        developerContactOpen = false
+        render()
+        announce("Nastavenia")
+    }
+
+    private fun developerContactPage() {
+        actionButton("Späť na Nastavenia", "Späť na nastavenia", ButtonVisualStyle.SECONDARY) {
+            closeDeveloperContact()
+        }
+        heading("Kontakt na vývojára")
+        label("Kontaktné informácie vývojára aplikácie LivePulse Studio.")
+        card {
+            cardTitle("Vývojár aplikácie")
+            label("E-mail: $DEVELOPER_EMAIL")
+            actionButton(
+                "Napísať e-mail",
+                "Otvoriť e-mailovú aplikáciu pre adresu $DEVELOPER_EMAIL",
+                ButtonVisualStyle.ACCENT
+            ) {
+                sendEmailToDeveloper()
+            }
+        }
+    }
+
+    private fun sendEmailToDeveloper() {
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$DEVELOPER_EMAIL"))
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            announce("E-mailová aplikácia nie je dostupná")
         }
     }
 
