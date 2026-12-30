@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nadstavenie pre API 27+: svetlá navigačná lišta, aby kontrast textu zostal čitateľný. -->
+<resources>
+    <style name="Theme.VaskovStahovac" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/gradient_start</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">@color/gradient_start</item>
+        <item name="android:navigationBarColor">@color/gradient_start</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

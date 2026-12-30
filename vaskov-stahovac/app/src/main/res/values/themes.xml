@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Téma aplikácie. Rozhranie je celé v Jetpack Compose, takže tu stačí
+  jednoduchá svetlá frameworková téma bez akcie (ActionBar) a bez
+  závislosti na appcompat alebo Material Components. Odtiene používa
+  priamo Compose paleta v ui/theme/Theme.kt.
+-->
+<resources>
+    <style name="Theme.VaskovStahovac" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/gradient_start</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">@color/gradient_start</item>
+        <item name="android:navigationBarColor">@color/gradient_start</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

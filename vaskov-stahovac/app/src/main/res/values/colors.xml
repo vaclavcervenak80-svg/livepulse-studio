@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Iba farby používané priamo v XML (téma aplikácie a adaptive icon).
+      Paleta rozhrania je v Compose súbore ui/theme/Theme.kt – farby sú
+      tam konštantné a testovateľné.
+    -->
+    <color name="primary">#0B4F6C</color>
+    <color name="gradient_start">#E6F2F8</color>
+</resources>
