@@ -1,0 +1,103 @@
+<resources>
+    <string name="app_name">Moje heslá 2026</string>
+
+    <!-- Úvod / prihlásenie -->
+    <string name="welcome_title">Moje heslá 2026</string>
+    <string name="welcome_subtitle">Váš súkromný trezor. Všetko zostáva iba v tomto zariadení.</string>
+    <string name="welcome_google_sign_in">Prihlásiť sa cez Google</string>
+    <string name="welcome_set_pin">Nastaviť kód pre trezor</string>
+    <string name="welcome_pin_hint">Zadajte 4 až 8 číslic</string>
+    <string name="welcome_pin_confirm">Potvrďte kód</string>
+    <string name="welcome_pin_mismatch">Kódy sa nezhodujú. Skúste to znova.</string>
+    <string name="welcome_pin_invalid">Kód musí mať 4 až 8 číslic.</string>
+    <string name="welcome_unlock">Odomknúť</string>
+    <string name="welcome_wrong_pin">Nesprávny kód. Skúste to znova.</string>
+    <string name="welcome_google_not_configured">Prihlásenie cez Google nie je nakonfigurované. Doplňte google_web_client_id v local.properties podľa README.md. Lokálny trezor funguje aj bez Google účtu.</string>
+    <string name="welcome_google_failed">Prihlásenie cez Google sa nepodarilo: %1$s</string>
+    <string name="welcome_google_cancelled">Prihlásenie cez Google bolo zrušené.</string>
+    <string name="welcome_google_signed_in">Prihlásený ako %1$s. Trezor je odomknutý lokálne.</string>
+    <string name="welcome_biometric_unlock">Odomknúť odtlačkom prsta alebo tvárou</string>
+    <string name="welcome_biometric_subtitle">Biometria iba odomyká kľúč v zariadení. Kód trezora ostáva zálohou.</string>
+
+    <!-- Zoznam hesiel -->
+    <string name="vault_title">Moje heslá</string>
+    <string name="vault_add">Pridať heslo</string>
+    <string name="vault_search">Hľadať podľa názvu alebo používateľa</string>
+    <string name="vault_empty_title">Zatiaľ tu nič nie je</string>
+    <string name="vault_empty_body">Pridajte prvé heslo do lokálneho šifrovaného trezora.</string>
+    <string name="vault_no_results">Žiadne záznamy nezodpovedajú hľadaniu.</string>
+    <string name="vault_lock">Zamknúť trezor</string>
+    <string name="vault_settings">Nastavenia a bezpečnosť</string>
+    <string name="vault_item_count">Počet záznamov: %1$d</string>
+    <string name="vault_unlocked_announcement">Trezor je odomknutý. Záznamov: %1$d.</string>
+    <string name="vault_locked_announcement">Trezor bol zamknutý.</string>
+    <string name="vault_saved_announcement">Záznam bol uložený.</string>
+    <string name="vault_deleted_announcement">Záznam bol odstránený.</string>
+
+    <!-- Detail hesla -->
+    <string name="detail_title">Detail hesla</string>
+    <string name="detail_edit">Upraviť</string>
+    <string name="detail_delete">Odstrániť</string>
+    <string name="detail_delete_confirm_title">Odstrániť záznam?</string>
+    <string name="detail_delete_confirm_body">Záznam «%1$s» bude natrvalo odstránený z trezora v tomto zariadení.</string>
+    <string name="detail_delete_confirm">Odstrániť natrvalo</string>
+    <string name="detail_cancel">Zrušiť</string>
+    <string name="detail_username">Používateľské meno</string>
+    <string name="detail_password">Heslo</string>
+    <string name="detail_website">Webová stránka</string>
+    <string name="detail_note">Poznámka</string>
+    <string name="detail_show">Zobraziť heslo</string>
+    <string name="detail_hide">Skryť heslo</string>
+    <string name="detail_copy">Kopírovať heslo</string>
+    <string name="detail_copied">Heslo bolo skopírované do schránky.</string>
+    <string name="detail_password_shown">Heslo je zobrazené.</string>
+    <string name="detail_password_hidden">Heslo je skryté.</string>
+    <string name="detail_created">Vytvorené</string>
+    <string name="detail_updated">Naposledy upravené</string>
+
+    <!-- Pridať / upraviť heslo -->
+    <string name="form_title_add">Nové heslo</string>
+    <string name="form_title_edit">Upraviť heslo</string>
+    <string name="form_name">Názov služby *</string>
+    <string name="form_name_placeholder">Napr. Banka</string>
+    <string name="form_username">Používateľské meno alebo e-mail</string>
+    <string name="form_password">Heslo *</string>
+    <string name="form_password_placeholder">Zadajte heslo</string>
+    <string name="form_website">Webová stránka</string>
+    <string name="form_note">Poznámka</string>
+    <string name="form_generate">Vygenerovať silné heslo</string>
+    <string name="form_save">Uložiť do trezora</string>
+    <string name="form_error_name">Zadajte názov služby (1 až 80 znakov).</string>
+    <string name="form_error_password">Heslo musí mať aspoň 8 znakov.</string>
+    <string name="form_error_website">Zadajte platnú webovú adresu (https://…) alebo nechajte prázdne.</string>
+    <string name="form_generated_announcement">Bolo vygenerované nové silné heslo.</string>
+
+    <!-- Nastavenia / bezpečnosť -->
+    <string name="settings_title">Nastavenia a bezpečnosť</string>
+    <string name="settings_security_heading">Bezpečnosť</string>
+    <string name="settings_encryption_title">Lokálne šifrovanie AES-256-GCM</string>
+    <string name="settings_encryption_body">Kľúč je vygenerovaný a uložený v Android Keystore a nikdy neopúšťa zariadenie. Trezor sa ukladá iba do súkromného priestoru aplikácie.</string>
+    <string name="settings_no_network_title">Bez odosielania na server</string>
+    <string name="settings_no_network_body">Heslá sa nikdy neodosielajú na server ani nezapisujú do logov. Zálohovanie aplikácie je vypnuté.</string>
+    <string name="settings_google_title">Prihlásenie cez Google</string>
+    <string name="settings_google_configured">Nakonfigurované</string>
+    <string name="settings_google_not_configured">Nenakonfigurované</string>
+    <string name="settings_google_body">Voliteľné. Na prihlásenie cez Android Credential Manager doplňte google_web_client_id v local.properties. Lokálny trezor funguje aj bez Google účtu.</string>
+    <string name="settings_biometric_title">Biometrické odomknutie</string>
+    <string name="settings_biometric_body">Použiť odtlačok prsta alebo tvár na rýchle odomknutie kľúča trezora.</string>
+    <string name="settings_biometric_enabled">Zapnuté</string>
+    <string name="settings_biometric_disabled">Vypnuté</string>
+    <string name="settings_biometric_toggle">Prepnúť biometrické odomknutie</string>
+    <string name="settings_change_pin">Zmeniť kód trezora</string>
+    <string name="settings_change_pin_body">Kód sa používa iba na ochranu prístupu k šifrovému kľúču v zariadení.</string>
+    <string name="settings_pin_updated">Kód trezora bol zmenený.</string>
+    <string name="settings_app_info">O aplikácii</string>
+    <string name="settings_version">Verzia 1.0 · Balík sk.vasek.hesla</string>
+    <!-- Dialógy a pokyny -->
+    <string name="action_ok">OK</string>
+    <string name="action_back">Späť</string>
+    <string name="error_generic">Nastala chyba. Skúste to znova.</string>
+    <string name="error_storage">Nepodarilo sa uložiť trezor do zariadenia.</string>
+    <string name="content_icon_lock">Ikonka zamknutého trezora</string>
+    <string name="content_icon_back">Späť</string>
+</resources>

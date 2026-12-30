@@ -1,0 +1,5 @@
+# Skopírujte do local.properties a doplňte verejné OAuth 2.0 Web Client ID
+# z Google Cloud Console pre Sign in with Google (Credential Manager).
+# Bez tejto hodnoty lokálny šifrovaný trezor funguje normálne a Google prihlásenie
+# zobrazí presné pokyny namiesto falošného úspechu.
+googleWebClientId=
