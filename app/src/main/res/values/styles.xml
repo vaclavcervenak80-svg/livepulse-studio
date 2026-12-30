@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stitch-inspired dark theme with purple and azure accents. -->
+    <style name="LivePulseTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowBackground">#0B1020</item>
+        <item name="android:colorPrimary">#7C3AED</item>
+        <item name="android:colorPrimaryDark">#0B1020</item>
+        <item name="android:colorAccent">#38BDF8</item>
+        <item name="android:colorBackground">#0B1020</item>
+        <item name="android:colorBackgroundFloating">#161E33</item>
+        <item name="android:colorForeground">#F8FAFC</item>
+        <item name="android:colorControlActivated">#38BDF8</item>
+        <item name="android:colorControlNormal">#94A3B8</item>
+        <item name="android:colorControlHighlight">#338B5CF6</item>
+        <item name="android:colorButtonNormal">#1B2542</item>
+        <item name="android:textColorPrimary">#F8FAFC</item>
+        <item name="android:textColorSecondary">#D3DCEF</item>
+        <item name="android:textColorHint">#94A3B8</item>
+        <item name="android:editTextColor">#F8FAFC</item>
+        <item name="android:statusBarColor">#0B1020</item>
+        <item name="android:navigationBarColor">#0B1020</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:alertDialogTheme">@style/LivePulseAlertDialogTheme</item>
+    </style>
+
+    <!-- Dark rounded dialog matching the card surfaces. -->
+    <style name="LivePulseAlertDialogTheme" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_stitch_background</item>
+        <item name="android:backgroundDimAmount">0.7</item>
+        <item name="android:colorBackground">#161E33</item>
+        <item name="android:colorBackgroundFloating">#161E33</item>
+        <item name="android:colorForeground">#F8FAFC</item>
+        <item name="android:colorAccent">#38BDF8</item>
+        <item name="android:colorControlActivated">#38BDF8</item>
+        <item name="android:colorControlNormal">#94A3B8</item>
+        <item name="android:colorControlHighlight">#338B5CF6</item>
+        <item name="android:colorButtonNormal">#1B2542</item>
+        <item name="android:textColorPrimary">#F8FAFC</item>
+        <item name="android:textColorSecondary">#D3DCEF</item>
+        <item name="android:textColorHint">#94A3B8</item>
+        <item name="android:editTextColor">#F8FAFC</item>
+        <item name="android:buttonBarButtonStyle">@style/LivePulseDialogButton</item>
+    </style>
+
+    <style name="LivePulseDialogButton" parent="@android:style/Widget.Material.Button.Borderless">
+        <item name="android:textColor">#7DD3FC</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:minWidth">64dp</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+</resources>

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.pm.PackageManager
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
@@ -17,6 +18,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -52,8 +54,11 @@ class MainActivity : Activity() {
     private lateinit var session: StudioSession
     private val data: StudioData
         get() = session.data
+    private val ui: StitchUi by lazy { StitchUi(this) }
     private lateinit var pageBody: LinearLayout
     private lateinit var currentContainer: LinearLayout
+    private lateinit var statusBanner: LinearLayout
+    private lateinit var statusDot: View
     private lateinit var statusView: TextView
     private lateinit var liveUsernameInput: EditText
     private lateinit var liveConnectButton: Button
@@ -87,6 +92,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         session = StudioSession.get(this)
+        applyWindowColors()
         buildShell()
         render()
         if (data.liveEnabled && data.liveUsername.isNotBlank() && !session.isConnectionActive()) {
@@ -143,75 +149,104 @@ class MainActivity : Activity() {
         if (::pageBody.isInitialized && page == 3) render()
     }
 
+    @Suppress("DEPRECATION")
+    private fun applyWindowColors() {
+        window.statusBarColor = StitchColors.BG_PRIMARY
+        window.navigationBarColor = StitchColors.BG_PRIMARY
+        window.decorView.systemUiVisibility = window.decorView.systemUiVisibility and
+            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+    }
+
     private fun buildShell() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFF071314.toInt())
+            background = ui.rootBackground()
         }
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(14), dp(20), dp(10))
+            setPadding(dp(20), dp(16), dp(20), dp(10))
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(ImageView(this).apply {
+        val logoBadge = FrameLayout(this).apply {
+            background = ui.logoBadgeBackground()
+        }
+        logoBadge.addView(ImageView(this).apply {
             setImageResource(R.drawable.logo_vasek)
             contentDescription = "Logo LivePulse Studio"
             scaleType = ImageView.ScaleType.FIT_CENTER
             adjustViewBounds = true
-        }, LinearLayout.LayoutParams(dp(58), dp(58)).apply { marginEnd = dp(12) })
+        }, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER))
+        header.addView(logoBadge, LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(14) })
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titles.addView(TextView(this).apply {
             text = "LIVEPULSE STUDIO"
             textSize = 12f
-            setTextColor(0xFF7FB9B1.toInt())
-            letterSpacing = 0.15f
+            setTextColor(StitchColors.AZURE)
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.16f
             contentDescription = "LivePulse Studio"
         })
         titles.addView(TextView(this).apply {
             text = "LIVE riadenie"
-            textSize = 23f
-            setTextColor(0xFFFFFFFF.toInt())
+            textSize = 24f
+            setTextColor(StitchColors.TEXT_PRIMARY)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(2), 0, dp(2))
             contentDescription = "LIVE riadenie"
         })
         titles.addView(TextView(this).apply {
             text = getString(R.string.app_signature)
             textSize = 13f
-            setTextColor(0xFFB6CBC7.toInt())
+            setTextColor(StitchColors.PURPLE_SOFT)
             contentDescription = getString(R.string.app_signature)
         })
         header.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         top.addView(header)
 
+        statusBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(56)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        statusDot = View(this).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        statusBanner.addView(statusDot, LinearLayout.LayoutParams(dp(10), dp(10)).apply {
+            marginEnd = dp(12)
+        })
         statusView = TextView(this).apply {
             textSize = 15f
-            setTextColor(0xFFE8F1EF.toInt())
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            setBackgroundColor(0xFF143337.toInt())
-            minHeight = dp(52)
+            setTextColor(StitchColors.TEXT_PRIMARY)
             gravity = Gravity.CENTER_VERTICAL
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        top.addView(statusView, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(8)
+        statusBanner.addView(statusView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(statusBanner, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(14)
         })
+        updateStatusBannerStyle()
 
         val connectCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            setBackgroundColor(0xFF123033.toInt())
+            background = ui.cardBackground()
+            setPadding(dp(16), dp(16), dp(16), dp(16))
         }
         liveUsernameInput = EditText(this).apply {
             hint = "TikTok meno (napr. @tvoje_meno)"
             contentDescription = "TikTok meno"
             setText(data.liveUsername)
             isSingleLine = true
-            setTextColor(0xFFFFFFFF.toInt())
-            setHintTextColor(0xFF91AAA6.toInt())
+            setTextColor(StitchColors.WHITE)
+            setHintTextColor(StitchColors.TEXT_MUTED)
             textSize = 18f
             minHeight = dp(60)
+            background = getDrawable(R.drawable.edit_text_stitch_background)
+            backgroundTintList = null
+            setPadding(dp(14), dp(10), dp(14), dp(10))
             imeOptions = EditorInfo.IME_ACTION_DONE
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_DONE) {
@@ -238,27 +273,43 @@ class MainActivity : Activity() {
             text = TEXT_CONNECT_UPPER
             minHeight = dp(64)
             textSize = 18f
-            setTextColor(0xFFFFFFFF.toInt())
-            setBackgroundColor(0xFFFF5C69.toInt())
+            setTextColor(StitchColors.WHITE)
+            background = ui.buttonBackground(ButtonVisualStyle.PRIMARY)
+            backgroundTintList = null
+            stateListAnimator = null
+            isAllCaps = false
+            letterSpacing = 0.04f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(10), dp(16), dp(10))
             contentDescription = TEXT_CONNECT
             setOnClickListener { startLiveConnection() }
         }
         connectCard.addView(liveConnectButton, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(8)
+            topMargin = dp(12)
         })
         liveDisconnectButton = Button(this).apply {
             text = "Odpojiť"
             minHeight = dp(60)
             textSize = 16f
-            setTextColor(0xFFBFD1CE.toInt())
+            setTextColor(StitchColors.DANGER_TEXT)
+            background = ui.buttonBackground(ButtonVisualStyle.DANGER)
+            backgroundTintList = null
+            stateListAnimator = null
+            isAllCaps = false
+            typeface = ui.mediumTypeface
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(10), dp(16), dp(10))
             contentDescription = "Odpojiť od LIVE a zastaviť čítanie na pozadí"
             setOnClickListener { stopLiveConnection() }
         }
         connectCard.addView(liveDisconnectButton, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(6)
+            topMargin = dp(10)
         })
         updateConnectionButtons()
-        top.addView(connectCard)
+        top.addView(connectCard, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(14)
+        })
         root.addView(top)
 
         val scroll = ScrollView(this).apply { isFillViewport = true }
@@ -270,10 +321,15 @@ class MainActivity : Activity() {
         scroll.addView(pageBody)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
+        root.addView(View(this).apply {
+            setBackgroundColor(StitchColors.DIVIDER)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(-1, dp(1)))
+
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(4), dp(4), dp(4), dp(6))
-            setBackgroundColor(0xFF0D2022.toInt())
+            setPadding(dp(10), dp(8), dp(10), dp(10))
+            setBackgroundColor(StitchColors.BOTTOM_BAR)
             contentDescription = "Spodná navigácia"
         }
         pages.forEachIndexed { index, label ->
@@ -281,10 +337,21 @@ class MainActivity : Activity() {
                 text = label
                 minHeight = dp(60)
                 textSize = 13f
+                minWidth = 0
+                minimumWidth = 0
+                isAllCaps = false
+                letterSpacing = 0.01f
+                typeface = ui.mediumTypeface
+                gravity = Gravity.CENTER
+                stateListAnimator = null
+                backgroundTintList = null
+                setPadding(dp(4), dp(6), dp(4), dp(6))
                 setOnClickListener { openPage(index) }
             }
             navButtons.add(navButton)
-            bottom.addView(navButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            bottom.addView(navButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = if (index == 0) 0 else dp(4)
+            })
         }
         root.addView(bottom)
         setContentView(root)
@@ -293,6 +360,7 @@ class MainActivity : Activity() {
 
     private fun render() {
         statusView.text = liveStatusText()
+        updateStatusBannerStyle()
         updateNavButtons()
         pageBody.removeAllViews()
         currentContainer = pageBody
@@ -323,7 +391,9 @@ class MainActivity : Activity() {
         navButtons.forEachIndexed { index, button ->
             val label = pages.getOrElse(index) { "" }
             val selected = index == page
-            button.setTextColor(if (selected) 0xFFFF767F.toInt() else 0xFF9FB1AE.toInt())
+            button.setTextColor(if (selected) StitchColors.AZURE else StitchColors.TEXT_MUTED)
+            button.background = ui.navBackground(selected)
+            button.setPadding(dp(4), dp(6), dp(4), dp(6))
             button.contentDescription = if (selected) {
                 "$label, karta ${index + 1} z ${pages.size}, vybratá"
             } else {
@@ -332,11 +402,19 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun updateStatusBannerStyle() {
+        if (!::statusBanner.isInitialized || !::statusDot.isInitialized) return
+        statusBanner.background = ui.statusBannerBackground(data.liveState)
+        statusBanner.setPadding(dp(16), dp(12), dp(16), dp(12))
+        statusDot.background = ui.statusDot(data.liveState)
+    }
+
     private fun refreshStatusOnly(announceChange: Boolean = true) {
         if (!::statusView.isInitialized) return
         val status = liveStatusText()
         statusView.text = status
         statusView.contentDescription = status
+        updateStatusBannerStyle()
         if (announceChange && status != lastAnnouncedLiveStatus) {
             lastAnnouncedLiveStatus = status
             statusView.announceForAccessibility(status)
@@ -418,12 +496,13 @@ class MainActivity : Activity() {
 
     private fun liveSummaryCard() {
         card {
-            label("TikTok LIVE")
+            cardTitle("TikTok LIVE")
             label(liveStatusText())
             row {
                 val active = isLiveActive()
                 actionButton(if (active) "Odpojiť" else TEXT_CONNECT_UPPER,
-                    if (active) "Odpojiť od LIVE" else TEXT_CONNECT) {
+                    if (active) "Odpojiť od LIVE" else TEXT_CONNECT,
+                    if (active) ButtonVisualStyle.DANGER else ButtonVisualStyle.ACCENT) {
                     if (active) stopLiveConnection() else startLiveConnection()
                 }
             }
@@ -432,7 +511,7 @@ class MainActivity : Activity() {
 
     private fun quickActionsCard() {
         card {
-            label("Rýchle akcie")
+            cardTitle("Rýchle akcie")
             label("Ovládanie hlasu a stavu bez hľadania v menu.")
             row {
                 actionButton("Prečítať stav LIVE", "Oznámiť aktuálny stav LIVE") {
@@ -461,7 +540,7 @@ class MainActivity : Activity() {
 
     private fun backgroundReadingCard() {
         card {
-            label("Čítanie na pozadí")
+            cardTitle("Čítanie na pozadí")
             label("LivePulse číta komentáre aj po minimalizovaní, zatvorení z nedávnych aplikácií alebo pri vypnutej obrazovke. V oznámení „LivePulse číta komentáre“ je tlačidlo Zastaviť.")
         }
     }
@@ -479,7 +558,7 @@ class MainActivity : Activity() {
         stat.chunked(2).forEach { pair ->
             row {
                 pair.forEach { (name, value) ->
-                    card(name, "$value", weight = 1f)
+                    card(name, "$value", weight = 1f, statStyle = true)
                 }
             }
         }
@@ -487,7 +566,7 @@ class MainActivity : Activity() {
 
     private fun communityScoresCard() {
         card {
-            label("Body komunity")
+            cardTitle("Body komunity")
             label("${data.scores.values.sum()} bodov · ${data.scores.size} členov rebríčka")
         }
     }
@@ -495,11 +574,11 @@ class MainActivity : Activity() {
     private fun activeGoalCard() {
         val activeGoal = data.goals.firstOrNull { !it.completed }
         card {
-            label("Aktívny cieľ")
+            cardTitle("Aktívny cieľ")
             label(activeGoal?.let { "${it.name}: ${it.progress}/${it.target} ${it.type.label.lowercase(Locale.ROOT)}" }
                 ?: "Zatiaľ nemáš aktívny cieľ")
             if (activeGoal != null) progressBar(activeGoal)
-            actionButton("Otvoriť ciele", "Otvoriť stránku cieľov") {
+            actionButton("Otvoriť ciele", "Otvoriť stránku cieľov", ButtonVisualStyle.ACCENT) {
                 openSection(ActionSection.GOALS)
             }
         }
@@ -508,7 +587,7 @@ class MainActivity : Activity() {
     private fun latestEventCard() {
         val latest = data.events.firstOrNull() ?: return
         card {
-            label("Posledná udalosť")
+            cardTitle("Posledná udalosť")
             label("${latest.type.label} · ${latest.user}")
             if (latest.text.isNotBlank()) label(latest.text)
             actionButton("Prečítať poslednú udalosť", "Prečítať poslednú udalosť nahlas") {
@@ -525,16 +604,40 @@ class MainActivity : Activity() {
             isHorizontalScrollBarEnabled = false
             contentDescription = "Filtre udalostí"
         }
-        val filters = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val filters = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         (listOf<EventType?>(null) + EventType.entries).forEach { type ->
-            filters.addView(button(type?.label ?: "Všetky", "Filtrovať: ${type?.label ?: "všetky udalosti"}") {
+            val selected = eventFilter == type
+            val chip = button(type?.label ?: "Všetky", "Filtrovať: ${type?.label ?: "všetky udalosti"}") {
                 eventFilter = type
                 render()
                 announce("Filter: ${type?.label ?: "všetky udalosti"}")
+            }
+            chip.apply {
+                minHeight = dp(48)
+                textSize = 14f
+                background = ui.chipBackground(selected)
+                backgroundTintList = null
+                setTextColor(if (selected) StitchColors.WHITE else StitchColors.TEXT_BODY)
+                typeface = if (selected) Typeface.DEFAULT_BOLD else ui.mediumTypeface
+                setPadding(dp(18), dp(8), dp(18), dp(8))
+                isSelected = selected
+            }
+            filters.addView(chip, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = dp(3)
+                marginEnd = dp(3)
             })
         }
         scrollFilters.addView(filters)
-        pageBody.addView(scrollFilters)
+        pageBody.addView(scrollFilters, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+            bottomMargin = dp(10)
+        })
         val visible = data.events.filter { eventFilter == null || it.type == eventFilter }
         if (visible.isEmpty()) {
             empty("Zatiaľ tu nie sú žiadne LIVE udalosti. Po pripojení na LIVE sa zobrazia komentáre a darčeky.")
@@ -547,13 +650,13 @@ class MainActivity : Activity() {
                 } else {
                     event.user
                 }
-                label("${event.type.label} · $identity")
+                cardTitle("${event.type.label} · $identity")
                 if (event.text.isNotBlank()) label(event.text)
                 if (event.type == EventType.GIFT) {
                     val giftName = event.giftName.ifBlank { "Darček" }
                     label("$giftName · počet ${event.comboCount.coerceAtLeast(1)} · hodnota ${event.amount}")
                 }
-                label("${formatTime(event.time)} · ${if (event.read) "prečítané" else "neprečítané"}")
+                metaLabel("${formatTime(event.time)} · ${if (event.read) "prečítané" else "neprečítané"}")
                 row {
                     actionButton("Detail", "Detail udalosti, $position") {
                         val giftDetail = if (event.type == EventType.GIFT) {
@@ -605,16 +708,25 @@ class MainActivity : Activity() {
                 row {
                     pair.forEach { item ->
                         card(item.title, item.subtitle, weight = 1f) {
-                            actionButton("Otvoriť", "Otvoriť ${item.title}") {
+                            actionButton("Otvoriť", "Otvoriť ${item.title}", ButtonVisualStyle.ACCENT) {
                                 openSection(item)
                             }
                         }
+                    }
+                    if (pair.size == 1) {
+                        val spacer = View(this@MainActivity).apply {
+                            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        }
+                        addView(spacer, LinearLayout.LayoutParams(0, 1, 1f).apply {
+                            marginStart = dp(5)
+                            marginEnd = dp(5)
+                        })
                     }
                 }
             }
             return
         }
-        actionButton("Späť na Akcie", "Späť na zoznam akcií") {
+        actionButton("Späť na Akcie", "Späť na zoznam akcií", ButtonVisualStyle.SECONDARY) {
             actionSection = null
             render()
             announce("Akcie, strana 1 z ${ActionSection.entries.size + 1}")
@@ -635,7 +747,7 @@ class MainActivity : Activity() {
         if (data.rules.isEmpty()) empty("Zatiaľ nemáš pravidlá. Pridaj prvé pravidlo.")
         data.rules.forEachIndexed { index, rule ->
             card {
-                label("${index + 1}. ${rule.name}")
+                cardTitle("${index + 1}. ${rule.name}")
                 label("${if (rule.enabled) "Zapnuté" else "Vypnuté"} · ${rule.type.label} · ${rule.condition.labelFor(rule.value)} → ${rule.action.label}")
                 row {
                     actionButton(if (rule.enabled) "Vypnúť" else "Zapnúť",
@@ -666,7 +778,7 @@ class MainActivity : Activity() {
 
     private fun ttsFiltersCard() {
         card {
-            label("Filtre čítania")
+            cardTitle("Filtre čítania")
             settingToggle("Komentáre", data.settings.comments) { data.settings = data.settings.copy(comments = it) }
             settingToggle("Nové sledovania", data.settings.follows) { data.settings = data.settings.copy(follows = it) }
             settingToggle("Zdieľania", data.settings.shares) { data.settings = data.settings.copy(shares = it) }
@@ -681,7 +793,7 @@ class MainActivity : Activity() {
 
     private fun ttsVoiceCard() {
         card {
-            label("Nastavenie hlasu")
+            cardTitle("Nastavenie hlasu")
             label("Rýchlosť: ${"%.1f".format(Locale.ROOT, data.settings.speed)}×")
             seekBar(((data.settings.speed - 0.5f) * 10).toInt(), 15, "Rýchlosť hlasu") {
                 data.settings = data.settings.copy(speed = (0.5f + it / 10f).coerceIn(0.5f, 2f))
@@ -711,9 +823,9 @@ class MainActivity : Activity() {
 
     private fun ttsQueueCard() {
         card {
-            label("Fronta hlasu")
+            cardTitle("Fronta hlasu")
             label(session.speech.queueDescription())
-            label("Fronta je ohraničená na ${NativeSpeech.MAX_QUEUE_ITEMS} položiek. Staré komentáre sa zahadzujú a darčeky majú prednosť.")
+            metaLabel("Fronta je ohraničená na ${NativeSpeech.MAX_QUEUE_ITEMS} položiek. Staré komentáre sa zahadzujú a darčeky majú prednosť.")
             row {
                 actionButton("Pokračovať", "Pokračovať v čítaní fronty") {
                     session.speech.resume()
@@ -749,7 +861,7 @@ class MainActivity : Activity() {
 
     private fun eventSoundsCard() {
         card {
-            label("Tóny udalostí generované v zariadení")
+            cardTitle("Tóny udalostí generované v zariadení")
             settingToggle("Zvukové efekty zapnuté", data.soundsEnabled) {
                 data.soundsEnabled = it
                 session.persist()
@@ -794,7 +906,7 @@ class MainActivity : Activity() {
                 data.giftFallbackEnabled = it
                 session.persist()
             }
-            label("Limit súčasného prehrávania: 1; fronta je ohraničená na ${GiftSoundPlayer.MAX_QUEUE_ITEMS} položiek.")
+            metaLabel("Limit súčasného prehrávania: 1; fronta je ohraničená na ${GiftSoundPlayer.MAX_QUEUE_ITEMS} položiek.")
         }
     }
 
@@ -806,11 +918,8 @@ class MainActivity : Activity() {
                     updateGiftEnabled(index, enabled)
                 }
                 val spinner = Spinner(activity).apply {
-                    adapter = ArrayAdapter(
-                        activity,
-                        android.R.layout.simple_spinner_dropdown_item,
-                        GiftSoundId.entries.map { it.label }
-                    )
+                    adapter = stringAdapter(GiftSoundId.entries.map { it.label })
+                    styleSpinner(this)
                     setSelection(gift.soundId.ordinal)
                     contentDescription = "Zvuk pre darček ${gift.giftName}, položka ${index + 1} z ${data.giftSounds.size}"
                     onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -825,7 +934,10 @@ class MainActivity : Activity() {
                         }
                     }
                 }
-                currentContainer.addView(spinner)
+                currentContainer.addView(spinner, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(4)
+                    bottomMargin = dp(8)
+                })
                 actionButton("Prehrať náhľad", "Prehrať náhľad zvuku ${gift.soundId.label} pre darček ${gift.giftName}") {
                     session.sounds.playGift(gift.soundId, data.giftSoundVolume)
                 }
@@ -844,7 +956,7 @@ class MainActivity : Activity() {
         val activity = this
         heading("Body komunity")
         card {
-            label("Spolu: ${data.scores.values.sum()} bodov")
+            cardTitle("Spolu: ${data.scores.values.sum()} bodov")
             label("Komentár +2 · sledovanie +10 · zdieľanie +5 · darček podľa hodnoty · lajky +0")
             actionButton("Resetovať rebríček", "Resetovať body komunity po potvrdení") {
                 AlertDialog.Builder(activity).setTitle("Resetovať body?")
@@ -874,7 +986,7 @@ class MainActivity : Activity() {
             val position = index + 1
             val total = data.goals.size
             card {
-                label("Cieľ $position z $total: ${goal.name}${if (goal.completed) " · SPLNENÉ" else ""}")
+                cardTitle("Cieľ $position z $total: ${goal.name}${if (goal.completed) " · SPLNENÉ" else ""}")
                 label("${goal.progress} / ${goal.target} ${goal.type.label.lowercase(Locale.ROOT)}")
                 progressBar(goal)
                 row {
@@ -900,7 +1012,7 @@ class MainActivity : Activity() {
 
     private fun backgroundSettingsCard() {
         card {
-            label("Čítanie na pozadí")
+            cardTitle("Čítanie na pozadí")
             label("LivePulse číta komentáre na pozadí a zobrazuje trvalé oznámenie „LivePulse číta komentáre“ s tlačidlom Zastaviť.")
             val permissionText = if (notificationsAllowed()) {
                 "Oznámenia sú povolené."
@@ -922,11 +1034,12 @@ class MainActivity : Activity() {
     private fun languageSettingsCard() {
         val activity = this
         card {
-            label("Jazyk a režim čítania")
+            cardTitle("Jazyk a režim čítania")
             label("Rozhranie je dostupné v slovenčine.")
             val modes = listOf(StudioDataCodec.READ_MODE_NATURAL, StudioDataCodec.READ_MODE_BRIEF, StudioDataCodec.READ_MODE_SLOW)
             val spinner = Spinner(activity)
-            spinner.adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, modes)
+            spinner.adapter = stringAdapter(modes)
+            styleSpinner(spinner)
             spinner.setSelection(modes.indexOf(data.readMode).coerceAtLeast(0))
             spinner.contentDescription = "Režim čítania"
             spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -961,7 +1074,7 @@ class MainActivity : Activity() {
     private fun resetSettingsCard() {
         val activity = this
         card {
-            label("Obnoviť aplikáciu")
+            cardTitle("Obnoviť aplikáciu")
             label("Zastaví LIVE a hlas. Vymaže udalosti, nastavenia, pravidlá, body, ciele, históriu a všetky uložené údaje v tomto zariadení.")
             actionButton("Resetovať všetky dáta", "Resetovať všetky dáta a zastaviť LIVE") {
                 AlertDialog.Builder(activity).setTitle("Resetovať všetky dáta?")
@@ -979,10 +1092,10 @@ class MainActivity : Activity() {
 
     private fun aboutCard() {
         card {
-            label("O aplikácii")
-            label("LivePulse Studio · verzia 1.1.6 (8)")
+            cardTitle("O aplikácii")
+            label("LivePulse Studio · verzia 1.1.7 (9)")
             label(getString(R.string.app_signature))
-            label("Natívna slovenská Android aplikácia pre čítanie TikTok LIVE komentárov, veľkých darčekov, pravidlá, body a ciele.")
+            metaLabel("Natívna slovenská Android aplikácia pre čítanie TikTok LIVE komentárov, veľkých darčekov, pravidlá, body a ciele.")
         }
     }
 
@@ -999,23 +1112,23 @@ class MainActivity : Activity() {
     )
 
     private fun editRule(existing: StudioRule?) {
-        val activity = this
         val name = EditText(this).apply {
             hint = "Názov pravidla"
             contentDescription = "Názov pravidla"
             setText(existing?.name ?: "")
+            styleDialogEditText(this)
         }
         val type = Spinner(this).apply {
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, EventType.entries.map { it.label })
+            adapter = stringAdapter(EventType.entries.map { it.label })
+            styleSpinner(this)
             setSelection((existing?.type?.ordinal ?: 0).coerceIn(0, EventType.entries.lastIndex))
             contentDescription = "Typ udalosti pravidla"
         }
         val condition = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                activity,
-                android.R.layout.simple_spinner_dropdown_item,
+            adapter = stringAdapter(
                 listOf("Každá udalosť", "Kľúčové slovo", "Minimálna hodnota")
             )
+            styleSpinner(this)
             setSelection((existing?.condition?.ordinal ?: 0).coerceIn(0, RuleCondition.entries.lastIndex))
             contentDescription = "Podmienka pravidla"
         }
@@ -1023,24 +1136,24 @@ class MainActivity : Activity() {
             hint = "Kľúčové slovo alebo prah"
             contentDescription = "Kľúčové slovo alebo prah"
             setText(existing?.value ?: "")
+            styleDialogEditText(this)
         }
         val action = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                activity,
-                android.R.layout.simple_spinner_dropdown_item,
+            adapter = stringAdapter(
                 listOf("Hlas", "Zvuk", "Body", "Oznámenie")
             )
+            styleSpinner(this)
             setSelection((existing?.action?.ordinal ?: 0).coerceIn(0, RuleAction.entries.lastIndex))
             contentDescription = "Akcia pravidla"
         }
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
-            addView(name)
-            addView(type)
-            addView(condition)
-            addView(value)
-            addView(action)
+            setPadding(dp(24), dp(8), dp(24), dp(12))
+            listOf(name, type, condition, value, action).forEach { field ->
+                addView(field, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(10)
+                })
+            }
         }
         val form = RuleForm(name, type, condition, value, action)
         AlertDialog.Builder(this).setTitle(if (existing == null) "Nové pravidlo" else "Upraviť pravidlo")
@@ -1114,14 +1227,15 @@ class MainActivity : Activity() {
     }
 
     private fun editGoal(existing: StudioGoal?) {
-        val activity = this
         val name = EditText(this).apply {
             hint = "Názov cieľa"
             contentDescription = "Názov cieľa"
             setText(existing?.name ?: "")
+            styleDialogEditText(this)
         }
         val kind = Spinner(this).apply {
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, GoalType.entries.map { it.label })
+            adapter = stringAdapter(GoalType.entries.map { it.label })
+            styleSpinner(this)
             setSelection((existing?.type?.ordinal ?: 0).coerceIn(0, GoalType.entries.lastIndex))
             contentDescription = "Typ cieľa"
         }
@@ -1130,13 +1244,16 @@ class MainActivity : Activity() {
             contentDescription = "Cieľová hodnota"
             inputType = InputType.TYPE_CLASS_NUMBER
             setText(existing?.target?.toString() ?: "")
+            styleDialogEditText(this)
         }
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
-            addView(name)
-            addView(kind)
-            addView(target)
+            setPadding(dp(24), dp(8), dp(24), dp(12))
+            listOf(name, kind, target).forEach { field ->
+                addView(field, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(10)
+                })
+            }
         }
         AlertDialog.Builder(this).setTitle(if (existing == null) "Vytvoriť cieľ" else "Upraviť cieľ")
             .setView(fields).setNegativeButton(TEXT_CANCEL, null).setPositiveButton("Uložiť", null)
@@ -1195,12 +1312,36 @@ class MainActivity : Activity() {
         render()
     }
 
+    private fun stringAdapter(items: List<String>) =
+        ArrayAdapter(this, R.layout.spinner_item, items).apply {
+            setDropDownViewResource(R.layout.spinner_dropdown_item)
+        }
+
+    private fun styleSpinner(spinner: Spinner) {
+        spinner.background = getDrawable(R.drawable.spinner_stitch_background)
+        spinner.backgroundTintList = null
+        spinner.setPadding(dp(14), dp(8), dp(40), dp(8))
+        spinner.minimumHeight = dp(56)
+        spinner.setPopupBackgroundDrawable(getDrawable(R.drawable.spinner_popup_background))
+    }
+
+    private fun styleDialogEditText(edit: EditText) {
+        edit.setTextColor(StitchColors.TEXT_PRIMARY)
+        edit.setHintTextColor(StitchColors.TEXT_MUTED)
+        edit.textSize = 16f
+        edit.minHeight = dp(56)
+        edit.background = getDrawable(R.drawable.edit_text_stitch_background)
+        edit.backgroundTintList = null
+        edit.setPadding(dp(14), dp(10), dp(14), dp(10))
+    }
+
     private fun settingToggle(text: String, checked: Boolean, changed: (Boolean) -> Unit) {
         val control = CheckBox(this).apply {
             this.text = text
             isChecked = checked
             textSize = 16f
-            setTextColor(0xFFE8ECF7.toInt())
+            setTextColor(StitchColors.TEXT_BODY)
+            buttonTintList = ui.checkBoxTint()
             minHeight = dp(56)
             contentDescription = "$text: ${if (checked) "zapnuté" else "vypnuté"}"
             setOnCheckedChangeListener { view, value ->
@@ -1217,9 +1358,13 @@ class MainActivity : Activity() {
             max = goal.target.coerceAtLeast(1)
             progress = goal.progress.coerceIn(0, max)
             contentDescription = "Pokrok cieľa ${goal.name}: ${goal.progress} z ${goal.target}"
-            setPadding(0, dp(8), 0, dp(8))
+            progressDrawable = ui.progressDrawable()
+            setPadding(0, 0, 0, 0)
         }
-        currentContainer.addView(bar, LinearLayout.LayoutParams(-1, dp(32)))
+        currentContainer.addView(bar, LinearLayout.LayoutParams(-1, dp(12)).apply {
+            topMargin = dp(8)
+            bottomMargin = dp(8)
+        })
     }
 
     private fun seekBar(value: Int, max: Int, description: String, changed: (Int) -> Unit) {
@@ -1227,6 +1372,9 @@ class MainActivity : Activity() {
             this.max = max.coerceAtLeast(1)
             progress = value.coerceIn(0, this.max)
             contentDescription = "$description: $progress"
+            progressTintList = ui.tint(StitchColors.PURPLE)
+            progressBackgroundTintList = ui.tint(StitchColors.TRACK_BG)
+            thumbTintList = ui.tint(StitchColors.AZURE)
             minimumHeight = dp(56)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
@@ -1245,17 +1393,34 @@ class MainActivity : Activity() {
         title: String? = null,
         subtitle: String? = null,
         weight: Float = 0f,
+        statStyle: Boolean = false,
         content: (LinearLayout.() -> Unit)? = null
     ) {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            setBackgroundColor(0xFF1A2438.toInt())
-            if (title != null) addView(labelView(title, 17f, 0xFFFFFFFF.toInt()))
-            if (subtitle != null) addView(labelView(subtitle, 14f, 0xFFC0CAE0.toInt()))
+            background = ui.cardBackground()
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            if (title != null) {
+                addView(labelView(title, if (statStyle) 14f else 17f,
+                    if (statStyle) StitchColors.TEXT_SUBTITLE else StitchColors.TEXT_PRIMARY, bold = !statStyle))
+            }
+            if (subtitle != null) {
+                addView(labelView(subtitle, if (statStyle) 26f else 14f,
+                    if (statStyle) StitchColors.AZURE_SOFT else StitchColors.TEXT_SUBTITLE, bold = statStyle).apply {
+                    if (statStyle) setPadding(0, dp(4), 0, dp(2))
+                })
+            }
         }
-        val params = LinearLayout.LayoutParams(if (weight > 0) 0 else -1, ViewGroup.LayoutParams.WRAP_CONTENT, weight)
-        params.setMargins(dp(0), dp(5), dp(0), dp(5))
+        val params = LinearLayout.LayoutParams(
+            if (weight > 0) 0 else ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            weight
+        )
+        if (weight > 0) {
+            params.setMargins(dp(5), dp(6), dp(5), dp(6))
+        } else {
+            params.setMargins(0, dp(7), 0, dp(7))
+        }
         currentContainer.addView(box, params)
         if (content != null) {
             val previous = currentContainer
@@ -1270,7 +1435,12 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        currentContainer.addView(layout, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        currentContainer.addView(layout, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = -dp(5)
+            marginEnd = -dp(5)
+            topMargin = dp(2)
+            bottomMargin = dp(2)
+        })
         val previous = currentContainer
         currentContainer = layout
         content.invoke(layout)
@@ -1278,15 +1448,29 @@ class MainActivity : Activity() {
     }
 
     private fun label(text: String) {
-        currentContainer.addView(labelView(text, 15f, 0xFFD8DFEF.toInt()).apply {
-            setPadding(dp(3), dp(4), dp(3), dp(4))
+        currentContainer.addView(labelView(text, 15f, StitchColors.TEXT_BODY).apply {
+            setPadding(dp(2), dp(4), dp(2), dp(4))
         })
     }
 
-    private fun labelView(text: String, size: Float, color: Int) = TextView(this).apply {
+    private fun cardTitle(text: String) {
+        currentContainer.addView(labelView(text, 17f, StitchColors.TEXT_PRIMARY, bold = true).apply {
+            setPadding(0, dp(2), 0, dp(6))
+        })
+    }
+
+    private fun metaLabel(text: String) {
+        currentContainer.addView(labelView(text, 13f, StitchColors.TEXT_MUTED).apply {
+            setPadding(dp(2), dp(4), dp(2), dp(4))
+        })
+    }
+
+    private fun labelView(text: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
         this.text = text
         textSize = size
         setTextColor(color)
+        if (bold) typeface = Typeface.DEFAULT_BOLD
+        setLineSpacing(dp(2).toFloat(), 1.0f)
         setPadding(0, dp(3), 0, dp(3))
         contentDescription = text
     }
@@ -1294,9 +1478,10 @@ class MainActivity : Activity() {
     private fun heading(text: String) {
         currentContainer.addView(TextView(this).apply {
             this.text = text
-            textSize = 21f
-            setTextColor(0xFFFFFFFF.toInt())
-            setPadding(dp(2), dp(12), dp(2), dp(7))
+            textSize = 22f
+            setTextColor(StitchColors.TEXT_PRIMARY)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(2), dp(14), dp(2), dp(8))
             contentDescription = text
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 isAccessibilityHeading = true
@@ -1308,9 +1493,14 @@ class MainActivity : Activity() {
         currentContainer.addView(TextView(this).apply {
             this.text = text
             textSize = 15f
-            setTextColor(0xFFAFBAD0.toInt())
-            setPadding(dp(8), dp(16), dp(8), dp(16))
+            setTextColor(StitchColors.TEXT_SUBTITLE)
+            setLineSpacing(dp(2).toFloat(), 1.0f)
+            background = ui.emptyBackground()
+            setPadding(dp(18), dp(18), dp(18), dp(18))
             contentDescription = text
+        }, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8)
+            bottomMargin = dp(8)
         })
     }
 
@@ -1318,19 +1508,68 @@ class MainActivity : Activity() {
         Button(this).apply {
             this.text = text
             contentDescription = description
-            minHeight = dp(56)
-            textSize = 15f
+            minHeight = dp(52)
+            minWidth = 0
+            minimumWidth = 0
+            textSize = 14f
+            isAllCaps = false
+            typeface = ui.mediumTypeface
+            gravity = Gravity.CENTER
+            stateListAnimator = null
+            background = ui.buttonBackground(ButtonVisualStyle.SECONDARY)
+            backgroundTintList = null
+            setTextColor(StitchColors.TEXT_PRIMARY)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             setOnClickListener { runCatching { click() } }
         }
 
-    private fun actionButton(text: String, description: String = text, click: () -> Unit) {
+    private fun actionButton(
+        text: String,
+        description: String = text,
+        style: ButtonVisualStyle = defaultButtonStyle(text),
+        click: () -> Unit
+    ) {
         val control = button(text, description, click)
-        control.setTextColor(0xFF101727.toInt())
-        val width = if (currentContainer.orientation == LinearLayout.HORIZONTAL) 0 else -1
+        control.background = ui.buttonBackground(style)
+        val inRow = currentContainer.orientation == LinearLayout.HORIZONTAL
+        control.setPadding(if (inRow) dp(10) else dp(14), dp(8), if (inRow) dp(10) else dp(14), dp(8))
+        control.setTextColor(
+            when (style) {
+                ButtonVisualStyle.PRIMARY -> StitchColors.WHITE
+                ButtonVisualStyle.SECONDARY -> StitchColors.TEXT_PRIMARY
+                ButtonVisualStyle.ACCENT -> StitchColors.PURPLE_LIGHT
+                ButtonVisualStyle.DANGER -> StitchColors.DANGER_TEXT
+            }
+        )
+        if (style == ButtonVisualStyle.PRIMARY) {
+            control.typeface = Typeface.DEFAULT_BOLD
+        }
+        if (inRow) {
+            control.textSize = 13.5f
+        }
+        val width = if (inRow) 0 else ViewGroup.LayoutParams.MATCH_PARENT
         currentContainer.addView(
             control,
-            LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT, if (width == 0) 1f else 0f)
+            LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT, if (inRow) 1f else 0f).apply {
+                if (inRow) {
+                    marginStart = dp(4)
+                    marginEnd = dp(4)
+                    topMargin = dp(8)
+                    bottomMargin = dp(4)
+                } else {
+                    topMargin = dp(8)
+                    bottomMargin = dp(4)
+                }
+            }
         )
+    }
+
+    private fun defaultButtonStyle(text: String): ButtonVisualStyle = when {
+        text.startsWith("Vymazať") || text.startsWith("Zmazať") || text.startsWith("Resetovať") ->
+            ButtonVisualStyle.DANGER
+        text == "Pridať pravidlo" || text == "Vytvoriť cieľ" ->
+            ButtonVisualStyle.PRIMARY
+        else -> ButtonVisualStyle.SECONDARY
     }
 
     private fun formatTime(time: Long): String =

@@ -24,8 +24,8 @@ Aplikácia zobrazuje iba zrozumiteľné slovenské stavy a nikdy neukladá citli
 
 ## Funkcie
 
-- Tmavé teal-čierne rozhranie s koralovo-červeným akcentom, logom
-  `logo_vasek.png` v hlavičke a podpisom **Vaškova aplikácia**.
+- Tmavé Stitch-inšpirované rozhranie vo fialovo-azúrovej palete so zaoblenými
+  kartami, logom `logo_vasek.png` v hlavičke a podpisom **Vaškova aplikácia**.
 - Rozhranie navrhnuté pre TalkBack: veľké dotykové ciele, slovenské popisy,
   oznamovanie zmien stavu a polohy v zoznamoch.
 - Skutočný LIVE chat s `uniqueId`, zobrazovaným menom, textom a avatarom.
@@ -58,7 +58,7 @@ Aplikácia zobrazuje iba zrozumiteľné slovenské stavy a nikdy neukladá citli
 ## Verzia a artefakt
 
 - `applicationId`: `sk.livepulse.studio`
-- Verzia: `1.1.6` (`versionCode 8`)
+- Verzia: `1.1.7` (`versionCode 9`)
 - Artefakt: `livepulse-studio-debug-apk`
 - Min SDK: 26, target SDK: 35
 
