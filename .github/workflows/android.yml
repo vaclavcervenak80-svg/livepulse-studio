@@ -30,6 +30,7 @@ jobs:
       VASKOV_KEY_PASSWORD: ${{ secrets.VASKOV_KEY_PASSWORD }}
     steps:
       - name: Over trvale podpisove secrety
+        working-directory: .
         shell: bash
         run: |
           missing=0
