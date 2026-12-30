@@ -23,7 +23,26 @@ jobs:
     defaults:
       run:
         working-directory: vaskov-stahovac
+    env:
+      VASKOV_KEYSTORE_BASE64: ${{ secrets.VASKOV_KEYSTORE_BASE64 }}
+      VASKOV_KEYSTORE_PASSWORD: ${{ secrets.VASKOV_KEYSTORE_PASSWORD }}
+      VASKOV_KEY_ALIAS: ${{ secrets.VASKOV_KEY_ALIAS }}
+      VASKOV_KEY_PASSWORD: ${{ secrets.VASKOV_KEY_PASSWORD }}
     steps:
+      - name: Over trvale podpisove secrety
+        shell: bash
+        run: |
+          missing=0
+          for name in VASKOV_KEYSTORE_BASE64 VASKOV_KEYSTORE_PASSWORD VASKOV_KEY_ALIAS VASKOV_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Chyba GitHub Actions secret $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Build sa zastavuje, aby nevznikol APK s docasnym klucom."
+            exit 1
+          fi
       - name: Checkout
         uses: actions/checkout@v4
       - name: Set up JDK 17
@@ -37,7 +56,7 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:lintDebug
-      - name: Generate new keystore and sign release APK
+      - name: Sign release APK with persistent keystore
         shell: bash
         run: |
           set -euo pipefail
@@ -48,25 +67,23 @@ jobs:
           UNSIGNED="app/build/outputs/apk/release/app-release-unsigned.apk"
           if [ ! -f "$UNSIGNED" ]; then UNSIGNED="app/build/outputs/apk/release/app-release.apk"; fi
           ls -l app/build/outputs/apk/debug app/build/outputs/apk/release
-          PASS="$(openssl rand -hex 24)"
-          echo "::add-mask::$PASS"
-          KEYSTORE="$RUNNER_TEMP/vaskov-release.jks"
-          keytool -genkeypair -v -keystore "$KEYSTORE" -alias vaskov -keyalg RSA -keysize 2048 -validity 10000 -storepass "$PASS" -keypass "$PASS" -dname "CN=Vaskov Stahovac, OU=Android, O=Vaskov, L=Bratislava, C=SK"
+          KEYSTORE="$RUNNER_TEMP/vaskov-release.keystore"
+          umask 077
+          printf '%s' "$VASKOV_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          test -s "$KEYSTORE"
           "$ZIPALIGN" -f -p 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
           mkdir -p "$GITHUB_WORKSPACE/artifact"
-          "$APKSIGNER" sign --ks "$KEYSTORE" --ks-key-alias vaskov --ks-pass "pass:$PASS" --key-pass "pass:$PASS" --out "$GITHUB_WORKSPACE/artifact/vaskov-stahovac-release.apk" "$RUNNER_TEMP/aligned.apk"
+          "$APKSIGNER" sign --ks "$KEYSTORE" --ks-key-alias "$VASKOV_KEY_ALIAS" --ks-pass "pass:$VASKOV_KEYSTORE_PASSWORD" --key-pass "pass:$VASKOV_KEY_PASSWORD" --out "$GITHUB_WORKSPACE/artifact/vaskov-stahovac-release.apk" "$RUNNER_TEMP/aligned.apk"
           rm -f "$KEYSTORE" "$RUNNER_TEMP/aligned.apk"
           {
             echo "Package a verzia:"
             "$AAPT" dump badging "$GITHUB_WORKSPACE/artifact/vaskov-stahovac-release.apk" | head -n 1
             echo ""
-            echo "Novy release certifikat:"
+            echo "Trvaly release certifikat:"
             "$APKSIGNER" verify --verbose --print-certs "$GITHUB_WORKSPACE/artifact/vaskov-stahovac-release.apk"
-            echo ""
-            echo "Povodny debug certifikat z toho isteho behu:"
-            "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
           } | tee "$GITHUB_WORKSPACE/artifact/certifikat.txt"
           grep -q "name='sk.vasek.stahovac'" "$GITHUB_WORKSPACE/artifact/certifikat.txt"
+          grep -i "SHA-256 digest" "$GITHUB_WORKSPACE/artifact/certifikat.txt" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload signed release APK
         uses: actions/upload-artifact@v4
         with:
