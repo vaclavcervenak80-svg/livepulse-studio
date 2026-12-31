@@ -1,0 +1,11 @@
+#!/usr/bin/env sh
+set -e
+DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -n "$GRADLE_HOME" ] && [ -x "$GRADLE_HOME/bin/gradle" ]; then
+  exec "$GRADLE_HOME/bin/gradle" -p "$DIR" "$@"
+fi
+if command -v gradle >/dev/null 2>&1; then
+  exec gradle -p "$DIR" "$@"
+fi
+echo "Gradle wrapper JAR nie je v repozitári. Nainštaluj Gradle alebo použij Android Studio / systémový gradle." >&2
+exit 1

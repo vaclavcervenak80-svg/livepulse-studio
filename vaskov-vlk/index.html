@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="sk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#08161b" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Vaškov vlk</title>
+    <meta name="description" content="Vaškov vlk – 3D hra o vlkovi so zvukovým režimom pre nevidiacich." />
+    <link rel="icon" href="data:," />
+    <link rel="preload" href="/wolf.png" as="image" />
+  </head>
+  <body>
+    <main>
+      <div id="forest" aria-label="Herná scéna" role="img"></div>
+      <div id="hud" hidden>
+        <div id="breath"></div>
+        <div id="shade"></div>
+        <div id="privacy" hidden aria-hidden="true">
+          <i>♥</i><i>♥</i><i>♥</i><i>♥</i><i>♥</i><i>♥</i>
+          <b>Cenzurované</b>
+        </div>
+        <div id="mission">
+          <small id="period">DEŇ 1</small>
+          <div><b id="score">00:00</b> <span id="record"></span></div>
+          <div id="domain"></div>
+          <div id="region"></div>
+          <div id="pack"></div>
+        </div>
+        <div id="compass" aria-hidden="true">
+          <div id="bearings"></div>
+          <i></i>
+        </div>
+        <div id="markers" aria-hidden="true"></div>
+        <div id="wanted" aria-label="Hľadanosť"></div>
+        <div id="wallet"></div>
+        <div id="conditions"></div>
+        <div id="event"></div>
+        <div id="beacons" aria-hidden="true"></div>
+        <canvas id="map" width="360" height="360" aria-label="Mapa okolia" role="img"></canvas>
+        <div id="wind" aria-hidden="true">
+          <span
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 2 4 21l8-5 8 5Z" fill="currentColor" /></svg
+          ></span>
+          Vietor
+        </div>
+        <div id="alarm"></div>
+        <div id="trail" hidden></div>
+        <div id="unlock" hidden>Dotkni sa scény a ťahaj pre pohľad</div>
+        <div id="threat"></div>
+        <div id="reticle" aria-hidden="true"></div>
+        <div id="message" role="status" aria-live="polite"></div>
+        <div id="stats"></div>
+        <div id="hints" aria-hidden="true">
+          Dotykové ovládanie je dole. Klávesnica nie je potrebná.
+        </div>
+        <button
+          class="round hud-btn"
+          id="pause"
+          aria-label="Pauza"
+          data-icon="pause"
+        ></button>
+
+        <div id="touch" aria-label="Dotykové ovládanie hry">
+          <div id="move-wrap">
+            <div id="stick" aria-label="Pohyb vlka" role="application"><i></i></div>
+            <div class="stick-label">Pohyb</div>
+          </div>
+
+          <div id="quick-actions" aria-label="Rýchle akcie">
+            <button class="action-btn" id="btn-play" data-action="play" aria-label="HRAŤ" data-icon="paw">HRAŤ</button>
+            <button class="action-btn" data-code="KeyQ" data-icon="wind" aria-label="Čo je okolo mňa" data-speak="Okolie">Okolie</button>
+            <button class="action-btn" id="btn-status" data-action="status" data-icon="heart" aria-label="Zdravie a hlad">Stav</button>
+            <button class="action-btn" id="btn-settings" data-action="settings" data-icon="gear" aria-label="Nastavenia">Nastavenia</button>
+          </div>
+
+          <div id="actions" aria-label="Hlavné akcie">
+            <button class="action-btn primary-action" data-code="KeyZ" data-icon="paw" aria-label="Ísť za korisťou" id="btn-prey">Korisť</button>
+            <button class="action-btn" data-code="ShiftLeft" data-icon="bolt" aria-label="Utekať" id="btn-run">Utekať</button>
+            <button class="action-btn" data-code="KeyH" aria-label="Zavyť" id="btn-howl">Zavýjať</button>
+            <button class="action-btn" id="btn-pause-touch" data-action="pause" aria-label="Pauza">Pauza</button>
+          </div>
+
+          <div id="extra-actions" aria-label="Ďalšie akcie">
+            <button class="action-btn" data-code="KeyC" data-icon="eye" aria-label="Zakradnúť sa">Zakradnúť sa</button>
+            <button class="action-btn" data-code="KeyF" aria-label="Vlčí zrak">Vlčí zrak</button>
+            <button class="action-btn" data-code="Space" aria-label="Skok">Skok</button>
+            <button class="action-btn" data-code="KeyM" aria-label="Označiť územie">Označiť</button>
+            <button class="action-btn" data-code="KeyE" aria-label="Použiť alebo zobrať">Použiť</button>
+            <button class="action-btn" data-code="KeyV" aria-label="Prepnúť pohľad">Pohľad</button>
+          </div>
+
+          <button id="interact" data-code="KeyE" hidden aria-label="Použiť">Použiť</button>
+          <button id="mark" data-code="KeyM" hidden aria-label="Podrž pre označenie územia">Označiť</button>
+          <button data-code="KeyG" id="mate" hidden aria-label="Nadviazať rodinu">Rodina</button>
+          <button data-code="KeyB" id="dig" hidden aria-label="Skryť sa alebo vykopať úkryt">Úkryt</button>
+          <button id="enterShop" data-code="KeyR" hidden aria-label="Vstúpiť do obchodu">Obchod</button>
+          <button id="grill" data-code="KeyE" hidden aria-label="Jesť pri ohnisku">Jesť</button>
+        </div>
+      </div>
+
+      <div id="backdrop"></div>
+      <canvas id="snow" aria-hidden="true"></canvas>
+
+      <section id="shop" hidden aria-label="Obchod">
+        <div id="turntable"><span>↔ &nbsp; Ťahaj pre otočenie</span></div>
+        <div id="counter">
+          <div id="shop-line">
+            Vaškov vlk <strong id="balance"></strong>
+          </div>
+          <h2>Obchod</h2>
+          <div id="shop-tabs" aria-label="Kategórie obchodu">
+            <button data-slot="hat" aria-label="Klobúky">Klobúky</button
+            ><button data-slot="coat" aria-label="Oblečenie">Oblečenie</button>
+          </div>
+          <div id="goods"></div>
+          <div id="perk" aria-live="polite"></div>
+          <button class="primary" id="buy" aria-label="Kúpiť alebo nasadiť">Kúpiť</button>
+          <button id="leave" aria-label="Späť do hry">Späť do hry</button>
+        </div>
+      </section>
+
+      <section id="title" aria-label="Úvodná obrazovka">
+        <p class="unseen">
+          Režim pre nevidiacich alebo slabozrakých. Stlač F2 alebo B na tejto obrazovke pre zvukový režim.
+        </p>
+        <p class="brand">Vaškov vlk</p>
+        <h1>VLK</h1>
+        <div class="sub"><i></i>Hra pre všetkých<i></i></div>
+        <p class="intro-copy">Zasnežený les. Vlk hľadá jedlo, rodinu a bezpečné miesto. Hraj dotykom. Počúvaj, čo je okolo.</p>
+        <nav aria-label="Hlavné menu">
+          <button class="primary big-cta" id="start" data-icon="paw" aria-label="HRAŤ">HRAŤ</button>
+          <button id="story" data-icon="eye" aria-label="Príbeh vlka">Príbeh vlka</button>
+          <button id="guide" data-icon="book" aria-label="Ako hrať">Ako hrať</button>
+          <button id="settings" data-icon="gear" aria-label="Nastavenia prístupnosti">Nastavenia</button>
+        </nav>
+        <div class="contact-note" aria-label="Kontakt na vývojára">Kontakt: vaclavcervenak80@gmail.com</div>
+      </section>
+
+      <footer>
+        <div id="place" data-icon="mountain" aria-label="Miesto: Zasnežený les">Zasnežený les</div>
+        <button class="round" id="audio" aria-label="Prepnúť zvuk"></button>
+        <button
+          class="round"
+          id="full"
+          aria-label="Celá obrazovka"
+          data-icon="full"
+        ></button>
+      </footer>
+
+      <section id="intro" hidden aria-label="Príbeh">
+        <div id="intro-veil"></div>
+        <div id="intro-fade"></div>
+        <div id="intro-caption" aria-live="polite">
+          <small id="intro-chapter"></small>
+          <p id="intro-line"></p>
+        </div>
+        <div id="intro-progress" aria-hidden="true"></div>
+        <button id="intro-skip" aria-label="Preskočiť príbeh"><span>Preskočiť príbeh</span><kbd>Esc</kbd></button>
+      </section>
+
+      <div id="overlay" hidden>
+        <section
+          id="panel"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="headline"
+        ></section>
+      </div>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

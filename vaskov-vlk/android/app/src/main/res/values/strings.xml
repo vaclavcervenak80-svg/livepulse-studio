@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Vaškov vlk</string>
+    <string name="title_activity_main">Vaškov vlk</string>
+    <string name="package_name">sk.vasek.vlk</string>
+    <string name="custom_url_scheme">sk.vasek.vlk</string>
+</resources>

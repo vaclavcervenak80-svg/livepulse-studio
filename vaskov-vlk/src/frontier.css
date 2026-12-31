@@ -1,0 +1,163 @@
+#combat {
+  display: flex;
+  gap: 14px;
+  margin-left: 4px;
+  font: 600 20px/1 var(--display);
+}
+#combat small {
+  display: block;
+  margin-bottom: 4px;
+  color: #d5e3e4;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+#combat b {
+  font-variant-numeric: tabular-nums;
+}
+#pressure {
+  display: block;
+  padding-bottom: 3px;
+  background: linear-gradient(
+      90deg,
+      var(--gold) var(--load, 0%),
+      #ffffff45 var(--load, 0%)
+    )
+    bottom / 100% 2px no-repeat;
+}
+#pressure.high {
+  --gold: #ff7d60;
+  color: #ffa48e;
+}
+#goal {
+  position: absolute;
+  right: var(--pad);
+  bottom: calc(var(--pad) + 40px);
+  max-width: min(300px, 26vw);
+  padding-bottom: 6px;
+  font: 600 16px/1.2 var(--display);
+  letter-spacing: 0.05em;
+  background: linear-gradient(
+      90deg,
+      var(--gold) var(--done, 0%),
+      #ffffff45 var(--done, 0%)
+    )
+    bottom / 100% 2px no-repeat;
+}
+#goal.won {
+  --done: 100%;
+  color: #ffd98f;
+}
+#challenge {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+}
+#goal-count {
+  color: #ffdf9f;
+  font-variant-numeric: tabular-nums;
+}
+#hud .find {
+  font-size: 14px;
+}
+.find.stranger {
+  color: #ff9bdc;
+}
+.find.dealer {
+  color: #ffd76a;
+}
+.find.core {
+  color: #8dffb0;
+}
+.find.cave {
+  color: #e0d0bd;
+}
+.find.pond {
+  color: #a5dcf5;
+}
+#hud.aboard:not(.boarding) > :not(#cinema),
+#hud.boarding > :not(#cinema, #touch, #pause),
+#hud.boarding
+  #touch
+  > :not(#stick, [data-code='KeyZ'], [data-code='ShiftLeft']) {
+  display: none;
+}
+#cinema {
+  position: absolute;
+  inset: 0;
+  border: solid #02070a;
+  border-width: 9vh 0;
+}
+#cinema span {
+  position: absolute;
+  right: var(--pad);
+  bottom: -9vh;
+  font: 600 16px/9vh var(--display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+#cinema i {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: var(--ride, 0%);
+  height: 2px;
+  background: var(--gold);
+}
+@media (pointer: coarse), (max-width: 760px) {
+  #stats {
+    gap: 6px;
+  }
+  #combat {
+    gap: 8px;
+    font-size: 16px;
+  }
+  #combat small {
+    font-size: 10px;
+    letter-spacing: 0.03em;
+  }
+  #hud .find {
+    font-size: 12px;
+  }
+}
+/* The thumb controls own the lower right corner on touch screens. */
+@media (pointer: coarse) {
+  #goal {
+    top: 205px;
+    bottom: auto;
+    max-width: 42vw;
+    font-size: 14px;
+  }
+}
+@media (pointer: coarse) and (max-height: 560px) {
+  #goal {
+    top: 132px;
+    right: 100px;
+    max-width: 24vw;
+  }
+}
+#hud.boarding #cinema {
+  border: 0;
+  pointer-events: none;
+}
+#hud.boarding #cinema span {
+  top: max(12px, env(safe-area-inset-top));
+  bottom: auto;
+  right: 50%;
+  transform: translateX(50%);
+  width: max-content;
+  max-width: 72%;
+  padding: 7px 14px;
+  background: #071921c9;
+  color: #f2fafa;
+  font: 600 clamp(12px, 1.3vw, 17px)/1.2 var(--display);
+  text-align: center;
+}
+#quality {
+  padding: 7px 11px;
+  background: #142629;
+  border: 1px solid #799293;
+  color: white;
+  font: inherit;
+  border-radius: 4px;
+}
