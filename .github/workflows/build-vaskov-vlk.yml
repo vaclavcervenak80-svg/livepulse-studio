@@ -24,7 +24,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: vaskov-vlk
-        run: npm ci
+        run: npm ci && npm install --no-save typescript@5
 
       - name: Build web app
         working-directory: vaskov-vlk
