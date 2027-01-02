@@ -2,6 +2,14 @@ name: Build Vaskov vlk APK
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'vaskov-vlk/**'
+      - '.github/workflows/build-vaskov-vlk.yml'
+  pull_request:
+    paths:
+      - 'vaskov-vlk/**'
+      - '.github/workflows/build-vaskov-vlk.yml'
 
 permissions:
   contents: read
@@ -12,8 +20,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          ref: opencode/52953901927
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -29,6 +35,10 @@ jobs:
       - name: Build web app
         working-directory: vaskov-vlk
         run: npm run build
+
+      - name: Run tests
+        working-directory: vaskov-vlk
+        run: npm test
 
       - name: Sync Capacitor Android
         working-directory: vaskov-vlk

@@ -225,9 +225,9 @@ export function createBlind({ settings, state, game, best, pause, changed }) {
     if (!el || el === document.body) return ''
     if (el.tagName === 'SELECT')
       return (
-        'Graphics, ' +
+        'Grafika, ' +
         el.selectedOptions[0]?.textContent +
-        '. Left or right to change.'
+        '. Šípkami zmeníš.'
       )
     if (el.tagName === 'INPUT')
       return (
@@ -240,7 +240,7 @@ export function createBlind({ settings, state, game, best, pause, changed }) {
       )
     const text = spoken(el.getAttribute('aria-label') || words(el))
     if (el.id === 'audio')
-      return 'Sound ' + (settings.muted || !settings.volume ? 'off' : 'on')
+      return 'Zvuk ' + (settings.muted || !settings.volume ? 'vypnutý' : 'zapnutý')
     return (
       text +
       (el.getAttribute('aria-description')

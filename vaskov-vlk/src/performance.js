@@ -96,11 +96,11 @@ export function frameBudget() {
     frames = 0,
     slow = 0,
     fast = 0,
-    limited = false
-  return (key, count, dt) => {
-    if (key !== 'high') {
+    level = 0
+  return (key, count, dt, auto = true) => {
+    if (!auto) {
       seconds = frames = slow = fast = 0
-      limited = false
+      level = 0
       return qualityFor(key, count)
     }
     if (dt > 0) {
@@ -108,14 +108,25 @@ export function frameBudget() {
       frames++
       if (seconds >= 1) {
         const fps = frames / seconds
-        slow = fps < 45 ? slow + 1 : 0
-        fast = fps > 55 ? fast + 1 : 0
-        if (slow >= 2) limited = true
-        if (fast >= 6) limited = false
+        slow = fps < 42 ? slow + 1 : 0
+        fast = fps > 52 ? fast + 1 : 0
+        if (slow >= 2) {
+          level = Math.min(2, level + 1)
+          slow = 0
+        }
+        if (fast >= 6) {
+          level = Math.max(0, level - 1)
+          fast = 0
+        }
         seconds = frames = 0
       }
     }
-    return limited ? reduced : qualityFor(key, count)
+    const base = qualityFor(key, count)
+    if (!level) return base
+    if (key === 'ultra') return level === 1 ? qualityFor('high', count) : qualityFor('medium', count)
+    if (key === 'high') return level === 1 ? reduced : qualityFor('medium', count)
+    if (key === 'medium') return level === 1 ? qualityFor('low', count) : qualityFor('low', count)
+    return qualityFor('low', count)
   }
 }
 

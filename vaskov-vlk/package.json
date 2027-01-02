@@ -8,7 +8,7 @@
     "dev": "vite --host 127.0.0.1 --port 5187 --strictPort",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
-    "test": "node --test",
+    "test": "node --test test/*.test.mjs",
     "predev": "node scripts/bake.mjs",
     "prebuild": "node scripts/bake.mjs",
     "cap:sync": "npx cap sync android",

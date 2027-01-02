@@ -436,7 +436,7 @@ export function createWorld(container) {
           (a.x - game.wolf.x) ** 2 + (a.z - game.wolf.z) ** 2 < 22 ** 2
         )
           crowd++
-    const next = budget(settings.quality, crowd, dt)
+    const next = budget(settings.quality, crowd, dt, settings.autoQuality !== false)
     if (next !== quality) {
       const res = next.pixels !== quality.pixels
       quality = next

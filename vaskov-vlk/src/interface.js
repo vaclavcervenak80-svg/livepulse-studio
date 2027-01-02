@@ -35,9 +35,9 @@ document
   .querySelectorAll('[data-icon]')
   .forEach((el) => el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon)))
 const meters = [
-  ['hp', 'heart', '#f59880', 'Health'],
-  ['energy', 'bolt', '#f5cd7b', 'Stamina'],
-  ['food', 'food', '#e4f2f4', 'Hunger'],
+  ['hp', 'heart', '#f59880', 'Zdravie'],
+  ['energy', 'bolt', '#f5cd7b', 'Sila'],
+  ['food', 'food', '#e4f2f4', 'Hlad'],
 ]
 for (const [key, name, c, title] of meters)
   $('stats').insertAdjacentHTML(
@@ -56,9 +56,9 @@ $('stats').insertAdjacentHTML(
   'beforeend',
   '<div id="combat" hidden>' +
     [
-      ['attack', 'Attack'],
-      ['defense', 'Defense'],
-      ['pressure', 'Pressure'],
+      ['attack', 'Útok'],
+      ['defense', 'Obrana'],
+      ['pressure', 'Tlak'],
     ]
       .map(
         ([id, name]) => `<div><small>${name}</small><b id="${id}"></b></div>`,
@@ -191,8 +191,8 @@ function frontier(game, touch) {
   }
 }
 const landmarks = [
-  [camp, 'Barbecue'],
-  [shop, 'Wolf shop'],
+  [camp, 'Ohnisko'],
+  [shop, 'Vlčí obchod'],
 ].map(([point, name]) => {
   const tag = document.createElement('span')
   tag.className = 'tag place'
