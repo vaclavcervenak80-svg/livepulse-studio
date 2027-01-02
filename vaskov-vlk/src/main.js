@@ -91,7 +91,7 @@ function remember() {
 function view() {
   settings.third = !settings.third
   game.say(
-    settings.third ? 'Third person  ·  Stand still to orbit' : 'First person',
+    settings.third ? 'Pohľad z tretej osoby · Pohybom myši sa otočíš' : 'Pohľad z prvej osoby',
   )
   save()
 }

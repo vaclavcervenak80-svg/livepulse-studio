@@ -2,6 +2,14 @@ name: Build Vaskov vlk APK
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'vaskov-vlk/**'
+      - '.github/workflows/build-vaskov-vlk.yml'
+  pull_request:
+    paths:
+      - 'vaskov-vlk/**'
+      - '.github/workflows/build-vaskov-vlk.yml'
 
 permissions:
   contents: read
@@ -12,8 +20,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          ref: opencode/52953901927
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -30,6 +36,10 @@ jobs:
         working-directory: vaskov-vlk
         run: npm run build
 
+      - name: Run tests
+        working-directory: vaskov-vlk
+        run: npm test
+
       - name: Sync Capacitor Android
         working-directory: vaskov-vlk
         run: npx cap sync android
@@ -40,9 +50,14 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
       - name: Build debug APK
         working-directory: vaskov-vlk/android
-        run: ./gradlew assembleDebug
+        run: gradle assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
